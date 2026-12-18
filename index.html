@@ -2049,8 +2049,11 @@
       font-weight: 700;
     }
 
-    .return-field select {
+    .return-field select,
+    .return-field input[type="date"] {
       width: 100%;
+      min-width: 0;
+      box-sizing: border-box;
       height: 44px;
       border: 1px solid var(--line-strong);
       border-radius: 11px;
@@ -2060,7 +2063,8 @@
       outline: none;
     }
 
-    .return-field select:focus {
+    .return-field select:focus,
+    .return-field input[type="date"]:focus {
       border-color: var(--accent);
       box-shadow: 0 0 0 3px rgba(242,154,56,.1);
     }
@@ -3473,16 +3477,11 @@
                 </select>
               </div>
 
-              <div id="returnBatchField" class="return-field hidden">
-                <label for="returnShippingBatch">近期船班</label>
-                <select id="returnShippingBatch"></select>
-              </div>
-
-              <div id="returnHomeInfo" class="return-field">
-                <label>宅配時效</label>
-                <div class="return-static-info">
-                  每天皆可申請｜預計 4–6 天到貨
-                </div>
+              <div id="returnBatchField" class="return-field">
+                <label id="returnBatchLabel" for="returnHomeDate">運回日期（最早明天）</label>
+                <input id="returnHomeDate" type="date" required>
+                <select id="returnShippingBatch" class="hidden" disabled></select>
+                <div id="returnBatchEta" class="return-static-info" aria-live="polite">船班後預計 4～6 天到貨</div>
               </div>
             </div>
           </div>
@@ -3887,6 +3886,7 @@
     let forwardingRecords = [];
 
     let returnOptions = {
+      min_return_date: "",
       batches: [],
       orders: [],
       pending_requests: []
@@ -4824,6 +4824,10 @@
       .addEventListener("change", updateReturnSummary);
 
     document
+      .getElementById("returnHomeDate")
+      .addEventListener("input", updateReturnSummary);
+
+    document
       .getElementById("returnSubmitButton")
       .addEventListener("click", submitReturnRequest);
 
@@ -5351,53 +5355,111 @@
       return Math.round(forwardingBill * 90 + purchaseBill * 70);
     }
 
-    function filteredReturnBatches() {
-      const deliveryType =
-        document.getElementById("returnDeliveryMethod")?.value || "home_delivery";
+    function minReturnDate() {
+      // 優先使用伺服器提供的台灣明日日期；舊 API 相容備援。
+      return returnOptions.min_return_date ||
+        new Date(Date.now() + (8 + 24) * 60 * 60 * 1000).toISOString().slice(0, 10);
+    }
 
+    function parseReturnDate(value) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+      const date = new Date(value + "T00:00:00.000Z");
+      return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value
+        ? date : null;
+    }
+
+    function filteredReturnBatches() {
       return returnOptions.batches.filter(
-        batch => batch.delivery_type === deliveryType
+        batch => batch.delivery_type === "shop_delivery" &&
+          (!batch.ship_date_iso || batch.ship_date_iso >= minReturnDate())
       );
+    }
+
+    function returnShippingChoice() {
+      const deliveryType = document.getElementById("returnDeliveryMethod")?.value || "";
+      if (deliveryType === "home_delivery") {
+        const date = document.getElementById("returnHomeDate")?.value || "";
+        return parseReturnDate(date) && date >= minReturnDate()
+          ? { delivery_type: deliveryType, home_ship_date: date, shipping_batch_id: null }
+          : null;
+      }
+      if (deliveryType === "shop_delivery") {
+        const batchId = document.getElementById("returnShippingBatch")?.value || "";
+        const batch = filteredReturnBatches().find(item => String(item.batch_id) === batchId);
+        return batch
+          ? { delivery_type: deliveryType, home_ship_date: null, shipping_batch_id: Number(batch.batch_id) }
+          : null;
+      }
+      return null;
     }
 
     function renderReturnBatchOptions() {
       const select = document.getElementById("returnShippingBatch");
-      const batchField = document.getElementById("returnBatchField");
-      const homeInfo = document.getElementById("returnHomeInfo");
-      const deliveryType =
-        document.getElementById("returnDeliveryMethod")?.value || "home_delivery";
+      const date = document.getElementById("returnHomeDate");
+      const label = document.getElementById("returnBatchLabel");
+      if (!select || !date || !label) return;
+      const home = document.getElementById("returnDeliveryMethod").value === "home_delivery";
+      date.min = minReturnDate();
+      if (date.value && (!parseReturnDate(date.value) || date.value < date.min)) date.value = "";
+      date.classList.toggle("hidden", !home);
+      date.disabled = !home;
+      date.required = home;
+      select.classList.toggle("hidden", home);
+      select.required = !home;
+      label.htmlFor = home ? "returnHomeDate" : "returnShippingBatch";
+      label.textContent = home ? "運回日期（最早明天）" : "運回船班日期";
 
-      if (!select || !batchField || !homeInfo) return;
-
-      if (deliveryType === "home_delivery") {
-        batchField.classList.add("hidden");
-        homeInfo.classList.remove("hidden");
-        select.innerHTML = `<option value="">宅配每日皆可申請</option>`;
+      // 宅配不用船班清單。若後台未設定任何賣貨便船班，宅配仍可申請。
+      if (home) {
         select.disabled = true;
         updateReturnSummary();
         return;
       }
 
-      batchField.classList.remove("hidden");
-      homeInfo.classList.add("hidden");
-
+      const previous = select.value;
       const batches = filteredReturnBatches();
-
+      select.replaceChildren();
       if (!batches.length) {
-        select.innerHTML = `<option value="">目前沒有可選船班</option>`;
+        select.add(new Option("目前沒有可選船班", ""));
         select.disabled = true;
       } else {
         select.disabled = false;
-        select.innerHTML = batches
-          .map(batch => `
-            <option value="${batch.batch_id}">
-              ${safeText(batch.batch_text, "未命名船班")}
-            </option>
-          `)
-          .join("");
+        select.add(new Option("請選擇船班日期", ""));
+        batches.forEach(batch => {
+          const text = batch.ship_date_label
+            ? `${batch.ship_date_label} 船班`
+            : safeText(batch.batch_text, "未命名船班").split("｜")[0];
+          select.add(new Option(text, String(batch.batch_id)));
+        });
+        if (batches.some(batch => String(batch.batch_id) === previous)) select.value = previous;
       }
-
       updateReturnSummary();
+    }
+
+    function updateReturnBatchEta() {
+      const eta = document.getElementById("returnBatchEta");
+      if (!eta) return;
+      const home = document.getElementById("returnDeliveryMethod")?.value === "home_delivery";
+      const choice = returnShippingChoice();
+      if (home) {
+        if (!choice) {
+          eta.textContent = "船班後預計 4～6 天到貨";
+          return;
+        }
+        const date = parseReturnDate(choice.home_ship_date);
+        const arrival = (days) => {
+          const d = new Date(date.getTime() + days * 86400000);
+          return `${d.getUTCMonth() + 1}/${d.getUTCDate()}`;
+        };
+        eta.textContent = `預計 ${arrival(4)}～${arrival(6)} 到貨`;
+        return;
+      }
+      const batch = choice && filteredReturnBatches().find(
+        item => Number(item.batch_id) === choice.shipping_batch_id
+      );
+      const parts = String(batch?.batch_text || "").split("｜");
+      eta.textContent = parts.length > 1
+        ? parts.slice(1).join("｜") : "船班後預計 6～8 天到超商";
     }
 
     function selectedReturnOrders() {
@@ -5428,14 +5490,8 @@
       document.getElementById("returnEstimatedFee").textContent =
         `NT$${fee.toLocaleString("zh-TW")}`;
 
-      const deliveryType =
-        document.getElementById("returnDeliveryMethod")?.value || "home_delivery";
-
-      const batchId =
-        document.getElementById("returnShippingBatch")?.value || "";
-
-      const hasValidShippingChoice =
-        deliveryType === "home_delivery" || Boolean(batchId);
+      const hasValidShippingChoice = Boolean(returnShippingChoice());
+      updateReturnBatchEta();
 
       const submit = document.getElementById("returnSubmitButton");
       if (submit) {
@@ -5544,6 +5600,7 @@
         }
 
         returnOptions = {
+          min_return_date: String(result.min_return_date || ""),
           batches: Array.isArray(result.batches) ? result.batches : [],
           orders: Array.isArray(result.orders) ? result.orders : [],
           pending_requests: Array.isArray(result.pending_requests)
@@ -5551,6 +5608,9 @@
             : []
         };
 
+        // 每次載入新申請頁，讓客戶明確選擇本次船班日期。
+        document.getElementById("returnShippingBatch").value = "";
+        document.getElementById("returnHomeDate").value = "";
         renderReturnBatchOptions();
         renderReturnOrders();
         renderPendingReturnRequests();
@@ -5577,19 +5637,12 @@
 
     async function submitReturnRequest() {
       const selected = selectedReturnOrders();
-      const deliveryType =
-        document.getElementById("returnDeliveryMethod")?.value || "";
-
-      const batchId =
-        deliveryType === "shop_delivery"
-          ? Number(document.getElementById("returnShippingBatch")?.value || 0)
-          : null;
+      const choice = returnShippingChoice();
 
       const button = document.getElementById("returnSubmitButton");
       const status = document.getElementById("returnSubmitStatus");
 
-      if (!selected.length) return;
-      if (deliveryType === "shop_delivery" && !batchId) return;
+      if (!selected.length || !choice) return;
 
       button.disabled = true;
       status.textContent = "送出中...";
@@ -5603,8 +5656,7 @@
           body: JSON.stringify({
             customer_name: currentCustomerName,
             order_ids: selected.map(order => Number(order.order_id)),
-            shipping_batch_id: batchId,
-            delivery_type: deliveryType
+            ...choice
           })
         });
 
