@@ -4885,10 +4885,16 @@
       }
     }
 
+    function isPaymentOnlyOrder(order) {
+      return String(order.platform || "").trim() === "代付"
+        && !String(order.tracking_number || "").trim()
+        && Number(order.weight_kg || 0) === 0;
+    }
+
     function getOrderStats() {
-      const unreturned = allOrders.filter(order => !Boolean(order.is_returned));
+      const unreturned = allOrders.filter(order => !isPaymentOnlyOrder(order) && !Boolean(order.is_returned));
       const arrived = allOrders.filter(
-        order => Boolean(order.is_arrived) && !Boolean(order.is_returned)
+        order => !isPaymentOnlyOrder(order) && Boolean(order.is_arrived) && !Boolean(order.is_returned)
       );
 
       // 目前資料庫尚無獨立「已申請運回」欄位，
@@ -4989,17 +4995,17 @@
       let orders = [...allOrders];
 
       if (mode === "unreturned") {
-        orders = orders.filter(order => !Boolean(order.is_returned));
+        orders = orders.filter(order => !isPaymentOnlyOrder(order) && !Boolean(order.is_returned));
       }
 
       if (mode === "arrived") {
         orders = orders.filter(
-          order => Boolean(order.is_arrived) && !Boolean(order.is_returned)
+          order => !isPaymentOnlyOrder(order) && Boolean(order.is_arrived) && !Boolean(order.is_returned)
         );
       }
 
       const arrivedOrders = allOrders.filter(
-        order => Boolean(order.is_arrived) && !Boolean(order.is_returned)
+        order => !isPaymentOnlyOrder(order) && Boolean(order.is_arrived) && !Boolean(order.is_returned)
       );
 
       const arrivedWeight = arrivedOrders.reduce(
@@ -5033,9 +5039,12 @@
         const arrived = Boolean(order.is_arrived);
         const returned = Boolean(order.is_returned);
 
+        const paymentOnly = isPaymentOnlyOrder(order);
         let statusBadge = "";
 
-        if (returned) {
+        if (paymentOnly) {
+          statusBadge = `<span class="badge gray">無需運回</span>`;
+        } else if (returned) {
           statusBadge = `<span class="badge gray">已運回</span>`;
         } else if (arrived) {
           statusBadge = `<span class="badge green">已到倉・可運回</span>`;
@@ -5056,6 +5065,14 @@
               </div>
             </div>
 
+            ${paymentOnly ? `
+            <div class="order-grid">
+              <div class="order-field tracking-field">
+                <div class="order-field-label">代付金額</div>
+                <div class="order-field-value">¥ ${safeText(order.amount_rmb, "0")}</div>
+              </div>
+            </div>
+            ` : `
             <div class="order-grid">
               <div class="order-field tracking-field">
                 <div class="order-field-label">中國物流單號</div>
@@ -5077,6 +5094,7 @@
                 <div class="order-field-value">${arrived ? "已到倉" : "尚未到貨"}</div>
               </div>
             </div>
+            `}
 
           </article>
         `;
