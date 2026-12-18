@@ -11,41 +11,69 @@ function dbConfig() {
   };
 }
 
-function billableWeight(weight, kind) {
-  const n = Math.max(0, Number(weight || 0));
-
-  if (n <= 0) return 0;
-
-  const rounded = Math.ceil(n / 0.5) * 0.5;
-
-  return kind === "forwarding"
-    ? Math.max(1, rounded)
-    : Math.max(0.5, rounded);
+function normalizeShippingRates(values = {}) {
+  const rate = (value, fallback) => {
+    const n = Number(value);
+    return Number.isFinite(n) && n >= 0.01 && n <= 100000 &&
+      Math.abs(n * 100 - Math.round(n * 100)) < 1e-7 ? n : fallback;
+  };
+  return {
+    purchase_shipping_rate: rate(values?.purchase_shipping_rate, 70),
+    forwarding_shipping_rate: rate(values?.forwarding_shipping_rate, 90)
+  };
 }
 
-function calculateFee(orders) {
-  let forwardingWeight = 0;
-  let purchaseWeight = 0;
-
+function calculateShippingEstimate(orders, deliveryType, values = {}) {
+  const rates = normalizeShippingRates(values);
+  let forwardingGrams = 0;
+  let purchaseGrams = 0;
   for (const order of orders) {
-    const weight = Math.max(0, Number(order.weight_kg || 0));
-
-    if (order.platform === "集運") {
-      forwardingWeight += weight;
-    } else {
-      purchaseWeight += weight;
+    const weight = Number(order.weight_kg || 0);
+    if (!Number.isFinite(weight) || weight <= 0) continue;
+    // 訂單重量最多三位小數；使用整數克避免 0.5 kg 邊界的浮點誤差。
+    const grams = Math.round(weight * 1000);
+    if (order.platform === "集運") forwardingGrams += grams;
+    else purchaseGrams += grams;
+  }
+  const steps = (grams, minimum) =>
+    grams > 0 ? Math.max(minimum, Math.ceil(grams / 500)) : 0;
+  // 每一級距 = 0.5 kg；集運至少 1 kg，代購至少 0.5 kg。
+  let forwardingSteps = steps(forwardingGrams, 2);
+  let purchaseSteps = steps(purchaseGrams, 1);
+  if (deliveryType === "home_delivery") {
+    // 宅配：有實重的單一分類至少 2 kg；混合兩分類且計費不足
+    // 2 kg 時，各以 1 kg 計費。集運仍保留原本的 1 kg 最低。
+    if (forwardingSteps && purchaseSteps) {
+      if (forwardingSteps + purchaseSteps < 4) {
+        forwardingSteps = 2;
+        purchaseSteps = 2;
+      }
+    } else if (forwardingSteps) {
+      forwardingSteps = Math.max(4, forwardingSteps);
+    } else if (purchaseSteps) {
+      purchaseSteps = Math.max(4, purchaseSteps);
     }
   }
+  // 費率以分計算，最後一次四捨五入至台幣整元。
+  const halfCents =
+    forwardingSteps * Math.round(rates.forwarding_shipping_rate * 100) +
+    purchaseSteps * Math.round(rates.purchase_shipping_rate * 100);
+  return {
+    forwardingBill: forwardingSteps / 2,
+    purchaseBill: purchaseSteps / 2,
+    fee: Math.round(halfCents / 200)
+  };
+}
 
-  const forwardingBill =
-    billableWeight(forwardingWeight, "forwarding");
-  const purchaseBill =
-    billableWeight(purchaseWeight, "purchase");
-
-  return Math.round(
-    forwardingBill * 90 +
-    purchaseBill * 70
-  );
+async function readShippingRates(conn) {
+  const [rows] = await conn.execute(`
+    SELECT setting_key, setting_value
+    FROM site_settings
+    WHERE setting_key IN ('purchase_shipping_rate', 'forwarding_shipping_rate')
+  `);
+  return normalizeShippingRates(Object.fromEntries(
+    rows.map(row => [row.setting_key, row.setting_value])
+  ));
 }
 
 function deliveryLabel(value) {
@@ -354,7 +382,8 @@ export default async function handler(req, res) {
       0
     );
 
-    const estimatedFee = calculateFee(orders);
+    const shippingRates = await readShippingRates(conn);
+    const estimatedFee = calculateShippingEstimate(orders, deliveryType, shippingRates).fee;
 
     const [insertResult] = await conn.execute(
       `
