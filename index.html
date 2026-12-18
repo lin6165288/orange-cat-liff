@@ -2168,9 +2168,27 @@
       font-weight: 850;
     }
 
+    .return-summary-row.total {
+      align-items: center;
+      border-top: 1px solid #eacfa9;
+      background: #fff3e2;
+      font-size: 13px;
+      font-weight: 800;
+    }
+
     .return-summary-row.total strong {
       color: var(--accent-deep);
-      font-size: 16px;
+      font-size: 20px;
+    }
+
+    .return-minimum-note {
+      padding: 9px 12px;
+      border-top: 1px solid rgba(239,216,186,.65);
+      background: #fff0db;
+      color: #8e500d;
+      font-size: 11px;
+      font-weight: 700;
+      line-height: 1.5;
     }
 
     .return-submit {
@@ -3509,7 +3527,7 @@
           <div class="return-flow-card">
             <div class="return-step-title">
               <span class="return-step-no">3</span>
-              確認申請
+              費用試算
             </div>
 
             <div class="return-summary">
@@ -3525,9 +3543,20 @@
                 <span>計費重量</span>
                 <strong id="returnBilledWeight">0 kg</strong>
               </div>
-              <div class="return-summary-row total">
+              <div id="returnHomeMinimumNote" class="return-minimum-note hidden">
+                宅配國際運費兩公斤起算
+              </div>
+              <div class="return-summary-row">
                 <span>預估國際運費</span>
                 <strong id="returnEstimatedFee">NT$0</strong>
+              </div>
+              <div class="return-summary-row">
+                <span id="returnDomesticFeeLabel">台灣運費（宅配）</span>
+                <strong id="returnDomesticFee">NT$0</strong>
+              </div>
+              <div class="return-summary-row total">
+                <span>預估總金額</span>
+                <strong id="returnEstimatedTotal">NT$0</strong>
               </div>
             </div>
 
@@ -5369,6 +5398,9 @@
       }
       const steps = (grams, minimum) =>
         grams > 0 ? Math.max(minimum, Math.ceil(grams / 500)) : 0;
+      // 先記錄套用各類最低重量之前，以 0.5 kg 分類進位後的合計。
+      // 宅配提示使用此重量，而不使用已補足 2 kg 的最終計費重量。
+      const roundedWeight = (steps(forwardingGrams, 0) + steps(purchaseGrams, 0)) / 2;
       // 每一級距 = 0.5 kg；集運至少 1 kg，代購至少 0.5 kg。
       let forwardingSteps = steps(forwardingGrams, 2);
       let purchaseSteps = steps(purchaseGrams, 1);
@@ -5393,6 +5425,7 @@
       return {
         forwardingBill: forwardingSteps / 2,
         purchaseBill: purchaseSteps / 2,
+        roundedWeight,
         fee: Math.round(halfCents / 200)
       };
     }
@@ -5543,6 +5576,19 @@
       ].filter(Boolean).join("・");
       document.getElementById("returnBilledWeight").textContent = billed || "0 kg";
       const fee = estimate.fee;
+      // 台灣運費按每次運回申請計算，而非每件包裹。
+      const domesticFee = count > 0
+        ? (deliveryType === "home_delivery" ? 100 : deliveryType === "shop_delivery" ? 38 : 0)
+        : 0;
+      const showMinimumNote = deliveryType === "home_delivery" &&
+        estimate.roundedWeight > 0 && estimate.roundedWeight < 2;
+      document.getElementById("returnHomeMinimumNote").classList.toggle("hidden", !showMinimumNote);
+      document.getElementById("returnDomesticFeeLabel").textContent =
+        `台灣運費（${returnDeliveryLabel(deliveryType)}）`;
+      document.getElementById("returnDomesticFee").textContent =
+        `NT$${domesticFee.toLocaleString("zh-TW")}`;
+      document.getElementById("returnEstimatedTotal").textContent =
+        `NT$${(fee + domesticFee).toLocaleString("zh-TW")}`;
 
       document.getElementById("returnSelectedCount").textContent =
         `${count} 件`;
