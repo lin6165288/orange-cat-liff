@@ -64,6 +64,45 @@ export default async function handler(req, res) {
     conn = await mysql.createConnection(dbConfig());
     const customerName = await verifiedCustomer(conn, req);
 
+    // Keep every arrived, unreturned order visible. Match submission's
+    // order-level guard and never expose another customer's request details.
+    const [rows] = await conn.execute(
+      `
+      SELECT o.order_id, o.order_time, o.platform, o.tracking_number,
+             o.weight_kg, o.is_early_returned,
+             CASE WHEN active_req.request_id IS NULL THEN NULL
+                  WHEN LOWER(TRIM(active_req.customer_name)) = LOWER(TRIM(o.customer_name))
+                  THEN active_req.status ELSE 'review' END AS request_status,
+             CASE WHEN LOWER(TRIM(active_req.customer_name)) = LOWER(TRIM(o.customer_name))
+                  THEN active_req.request_id ELSE NULL END AS request_id
+      FROM orders o
+      LEFT JOIN customer_return_requests active_req ON active_req.request_id = (
+        SELECT rr.request_id
+        FROM customer_return_request_items ri
+        INNER JOIN customer_return_requests rr ON rr.request_id = ri.request_id
+        WHERE ri.order_id = o.order_id
+          AND rr.status IN ('pending','processed')
+        ORDER BY rr.request_id DESC
+        LIMIT 1
+      )
+      WHERE LOWER(TRIM(o.customer_name)) = LOWER(TRIM(?))
+        AND COALESCE(o.is_returned, 0) = 0
+        AND COALESCE(o.order_status, '正常') <> '取消'
+        AND COALESCE(o.is_arrived, 0) = 1
+      ORDER BY o.order_id DESC
+      `,
+      [customerName]
+    );
+    const orders = rows.filter(row => !row.request_status);
+    const requestedOrders = rows.filter(row => row.request_status);
+    if (req.body?.action === "return_summary") {
+      return res.status(200).json({
+        success: true,
+        available_ids: orders.map(row => row.order_id),
+        requested_ids: requestedOrders.map(row => row.order_id)
+      });
+    }
+
     const minReturnDate = taipeiTomorrowISO();
     const shippingRates = await readShippingRates(conn);
     const [batches] = await conn.execute(`
@@ -84,34 +123,6 @@ export default async function handler(req, res) {
         sort_order ASC,
         batch_id DESC
     `, [minReturnDate]);
-
-    const [orders] = await conn.execute(
-      `
-      SELECT
-        o.order_id,
-        o.order_time,
-        o.platform,
-        o.tracking_number,
-        o.weight_kg,
-        o.is_early_returned
-      FROM orders o
-      WHERE LOWER(TRIM(o.customer_name)) = LOWER(TRIM(?))
-        AND COALESCE(o.is_returned, 0) = 0
-        AND COALESCE(o.order_status, '正常') <> '取消'
-        AND COALESCE(o.is_arrived, 0) = 1
-        AND NOT EXISTS (
-          SELECT 1
-          FROM customer_return_request_items ri
-          INNER JOIN customer_return_requests rr
-            ON rr.request_id = ri.request_id
-          WHERE ri.order_id = o.order_id
-            AND rr.status IN ('pending','processed')
-        )
-      ORDER BY o.order_id DESC
-      
-      `,
-      [customerName]
-    );
 
     const [pendingRequests] = await conn.execute(
       `
@@ -138,6 +149,7 @@ export default async function handler(req, res) {
       shipping_rates: shippingRates,
       batches,
       orders,
+      requested_orders: requestedOrders,
       pending_requests: pendingRequests
     });
 

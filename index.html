@@ -2087,6 +2087,15 @@
       box-shadow: 0 0 0 3px rgba(242,154,56,.1);
     }
 
+    #returnRefresh {
+      margin-left:auto; padding:6px 10px; border-radius:10px; background:#fff9ef;
+      color:#8b571a; border:1px solid #edcfac; font:inherit; font-size:12px;
+      font-weight:600; white-space:nowrap; cursor:pointer;
+    }
+    #returnRefresh:disabled { opacity:.55; cursor:wait }
+    #returnCounts { margin:10px 0 8px; font-size:13px; color:var(--muted); line-height:1.6 }
+    #returnRequestedList .return-order-card { cursor:default; padding-left:13px; background:#fafafa }
+    #returnRequestedList .return-request-state { font-size:12px; color:#87551f; text-align:right }
     .return-order-list {
       display: grid;
       gap: 9px;
@@ -3528,17 +3537,20 @@
             <div class="return-step-title">
               <span class="return-step-no">2</span>
               選擇要運回的包裹
+              <button type="button" id="returnRefresh">重新整理</button>
             </div>
+            <div id="returnCounts" aria-live="polite"></div>
 
             <label id="returnSelectAllWrap" class="return-select-all">
               <input id="returnSelectAll" type="checkbox"> 全選可運回包裹
             </label>
             <div id="returnOrdersList" class="return-order-list"></div>
+            <div id="returnRequestedList" class="return-order-list hidden"></div>
 
             <div id="returnNoOrders" class="empty-state hidden" style="margin-top:12px;">
               <div class="empty-title">目前沒有可申請運回的包裹</div>
               <div class="empty-desc">
-                只要包裹已到倉且尚未運回，即可在這裡申請提前運回。
+                包裹到倉後就會顯示在這裡。
               </div>
             </div>
           </div>
@@ -3906,6 +3918,33 @@
     let currentCustomerName = "";
     let currentMember = null;
     let allOrders = [];
+    let returnAvailability = null;
+    let returnSummaryGeneration = 0;
+    function applyAvailability(available, requested) {
+      returnAvailability = {
+        customer: currentCustomerName,
+        available: new Set(available.map(String)),
+        requested: new Set(requested.map(String))
+      };
+      updateOrderStats();
+      if (document.getElementById("ordersSubpage").classList.contains("active")) {
+        renderOrders(document.querySelector(".filter-chip.active")?.dataset.filter || "unreturned");
+      }
+    }
+    async function refreshReturnStats() {
+      const seq = ++returnSummaryGeneration, customer = currentCustomerName;
+      try {
+        const res = await fetch("/api/get-return-options", {
+          method:"POST", cache:"no-store", headers:returnAuthHeaders(),
+          body:JSON.stringify({action:"return_summary"})
+        });
+        const info = await res.json();
+        if (seq === returnSummaryGeneration && customer === currentCustomerName &&
+            info.success && Array.isArray(info.available_ids) && Array.isArray(info.requested_ids)) {
+          applyAvailability(info.available_ids, info.requested_ids);
+        }
+      } catch { /* Unknown eligibility is displayed as a dash until the list loads. */ }
+    }
     let currentPage = "home";
 
     // 先讀取目標，但必須等 LIFF 與會員狀態準備好後才開啟。
@@ -3996,6 +4035,7 @@
       min_return_date: "",
       batches: [],
       orders: [],
+      requested_orders: [],
       pending_requests: []
     };
     const memberMainView = document.getElementById("memberMainView");
@@ -5015,7 +5055,11 @@
         }
 
         allOrders = Array.isArray(result.orders) ? result.orders : [];
+        returnAvailability = null;
         updateOrderStats();
+        if (allOrders.some(o => !isPaymentOnlyOrder(o) && Number(o.is_arrived) === 1 && !Number(o.is_returned))) {
+          void refreshReturnStats();
+        } else { ++returnSummaryGeneration; applyAvailability([], []); }
 
         return allOrders;
       } catch (err) {
@@ -5037,14 +5081,13 @@
         order => !isPaymentOnlyOrder(order) && Boolean(order.is_arrived) && !Boolean(order.is_returned)
       );
 
-      // 目前資料庫尚無獨立「已申請運回」欄位，
-      // 第一版暫以「已到倉且未運回」視為可運回。
-      const returnable = arrived;
+      const returnable = isPreviewMode ? arrived.length :
+        (returnAvailability?.customer === currentCustomerName ? returnAvailability.available.size : "—");
 
       return {
         progress: unreturned.length,
         arrived: arrived.length,
-        returnable: returnable.length
+        returnable
       };
     }
 
@@ -5156,7 +5199,7 @@
 
       let html = `
         <div class="order-summary">
-          <strong><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 7 8-4 8 4-8 4-8-4Z"/><path d="M4 7v10l8 4 8-4V7"/><path d="M12 11v10"/></svg> 可運回包裹</strong>
+          <strong><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 7 8-4 8 4-8 4-8-4Z"/><path d="M4 7v10l8 4 8-4V7"/><path d="M12 11v10"/></svg> 已到倉未運回</strong>
           <span class="order-summary-count">${arrivedOrders.length} 件・約 ${arrivedWeight.toFixed(2)} kg</span>
         </div>
       `;
@@ -5188,7 +5231,10 @@
         } else if (returned) {
           statusBadge = `<span class="badge gray">已運回</span>`;
         } else if (arrived) {
-          statusBadge = `<span class="badge green">已到倉・可運回</span>`;
+          const known = returnAvailability?.customer === currentCustomerName ? returnAvailability : null;
+          const label = known?.requested.has(String(order.order_id)) ? "已到倉・運回申請中"
+            : known?.available.has(String(order.order_id)) ? "已到倉・可運回" : "已到倉";
+          statusBadge = `<span class="badge green">${label}</span>`;
         } else {
           statusBadge = `<span class="badge orange">運送中</span>`;
         }
@@ -5800,7 +5846,7 @@
 
       const submit = document.getElementById("returnSubmitButton");
       if (submit) {
-        submit.disabled = returnSubmitting || count === 0 || !hasValidShippingChoice;
+        submit.disabled = refreshingReturns || returnSubmitting || count === 0 || !hasValidShippingChoice;
       }
     }
 
@@ -5811,9 +5857,30 @@
       const list = document.getElementById("returnOrdersList");
       const empty = document.getElementById("returnNoOrders");
 
+      const requested = returnOptions.requested_orders || [];
+      const available = returnOptions.orders.length;
+      document.getElementById("returnCounts").textContent =
+        `已到倉 ${available + requested.length} 件・可申請 ${available} 件` +
+        (requested.length ? `・暫不可選 ${requested.length} 件` : "");
+      const locked = document.getElementById("returnRequestedList");
+      locked.classList.toggle("hidden", !requested.length);
+      locked.innerHTML = requested.map(order => {
+        const state = order.request_status === "review" ? "請聯絡客服確認" :
+          `申請 #${Number(order.request_id)}・${order.request_status === "pending" ? "待處理" : "已處理"}`;
+        return `<div class="return-order-card">
+          <div class="return-order-head">
+            <div class="return-order-platform">${escapeReturnText(order.platform,"未填平台")} · #${Number(order.order_id)}</div>
+            <div class="return-request-state">${state}</div>
+          </div>
+          <div class="return-order-meta">
+            <span class="return-order-track">單號 ${escapeReturnText(order.tracking_number)}</span>
+            <span class="return-order-weight">${Number(order.weight_kg || 0).toFixed(2)} kg</span>
+          </div>
+        </div>`;
+      }).join("");
       if (!returnOptions.orders.length) {
         list.innerHTML = "";
-        empty.classList.remove("hidden");
+        empty.classList.toggle("hidden", requested.length > 0);
         updateReturnSummary();
         return;
       }
@@ -5881,27 +5948,49 @@
       `).join("");
     }
 
-    async function loadReturnOptions() {
+    let returnLoadGeneration = 0, refreshingReturns = false;
+    function refreshVisibleReturns() {
+      if (!returnSubmitting && !refreshingReturns && !document.hidden &&
+          returnRequestSubpage.classList.contains("active") &&
+          !document.getElementById("returnRequestContent").classList.contains("hidden")) {
+        void loadReturnOptions(true);
+      }
+    }
+    document.getElementById("returnRefresh").addEventListener("click", refreshVisibleReturns);
+    document.addEventListener("visibilitychange", refreshVisibleReturns);
+    window.addEventListener("pageshow", e => { if (e.persisted) refreshVisibleReturns(); });
+    async function loadReturnOptions(keepForm = false) {
+      const seq = ++returnLoadGeneration, customer = currentCustomerName;
+      const refreshButton = document.getElementById("returnRefresh");
+      refreshButton.disabled = refreshingReturns = true;
+      refreshButton.textContent = "更新中…";
       const loading = document.getElementById("returnRequestLoading");
       const content = document.getElementById("returnRequestContent");
       const status = document.getElementById("returnSubmitStatus");
 
-      loading.classList.remove("hidden");
-      content.classList.add("hidden");
-      status.textContent = "";
-      resetReturnRecipient();
+      if (!keepForm) {
+        loading.classList.remove("hidden");
+        content.classList.add("hidden");
+        status.textContent = "";
+        resetReturnRecipient();
+      } else {
+        updateReturnSummary();
+      }
 
       try {
         const res = await fetch("/api/get-return-options", {
-          method: "POST", headers: returnAuthHeaders(), body: JSON.stringify({})
+          method: "POST", cache: "no-store", headers: returnAuthHeaders(), body: JSON.stringify({})
         });
 
         const result = await res.json();
 
+        if (seq !== returnLoadGeneration || customer !== currentCustomerName ||
+            !returnRequestSubpage.classList.contains("active")) return;
         if (!result.success) {
           throw new Error(result.error || "運回資料讀取失敗");
         }
 
+        const keepIds = new Set(keepForm ? selectedReturnOrders().map(o => String(o.order_id)) : []);
         // 此次試算以運回 API 最新取得的設定為準。
         const shippingRates = normalizeShippingRates(result.shipping_rates || publicShippingRates);
         updatePublicShippingRates(shippingRates);
@@ -5910,27 +5999,44 @@
           min_return_date: String(result.min_return_date || ""),
           batches: Array.isArray(result.batches) ? result.batches : [],
           orders: Array.isArray(result.orders) ? result.orders : [],
+          requested_orders: Array.isArray(result.requested_orders) ? result.requested_orders : [],
           pending_requests: Array.isArray(result.pending_requests)
             ? result.pending_requests
             : []
         };
 
         // 每次載入新申請頁，讓客戶明確選擇本次船班日期。
-        document.getElementById("returnShippingBatch").value = "";
-        document.getElementById("returnHomeDate").value = "";
+        if (!keepForm) {
+          document.getElementById("returnShippingBatch").value = "";
+          document.getElementById("returnHomeDate").value = "";
+        }
+        ++returnSummaryGeneration;
+        applyAvailability(returnOptions.orders.map(o => o.order_id),returnOptions.requested_orders.map(o => o.order_id));
         renderReturnBatchOptions();
         renderReturnOrders();
+        document.querySelectorAll('#returnOrdersList input[type="checkbox"]').forEach(box => {
+          box.checked = keepIds.has(box.value);
+        });
+        if (keepForm && keepIds.size > selectedReturnOrders().length) showToast("部分包裹狀態已變更，請重新確認勾選及費用");
         renderPendingReturnRequests();
 
         loading.classList.add("hidden");
         content.classList.remove("hidden");
       } catch (err) {
+        if (seq !== returnLoadGeneration || customer !== currentCustomerName) return;
+        if (keepForm) { showToast("包裹清單未更新，請重新整理"); return; }
         console.error("get-return-options failed");
         loading.replaceChildren();
         const title=document.createElement("div"),description=document.createElement("div");
         title.className="empty-title"; title.textContent="運回資料讀取失敗";
         description.className="empty-desc"; description.textContent=err.message || "請稍後重新進入此頁。";
         loading.append(title,description);
+      } finally {
+        if (seq === returnLoadGeneration) {
+          refreshButton.disabled = refreshingReturns = false;
+          refreshButton.textContent = "重新整理";
+          updateReturnSummary();
+        }
       }
     }
 
@@ -5950,7 +6056,7 @@
       const button = document.getElementById("returnSubmitButton");
       const status = document.getElementById("returnSubmitStatus");
 
-      if (!selected.length || !choice || returnSubmitting) return;
+      if (!selected.length || !choice || returnSubmitting || refreshingReturns) return;
       let recipient;
       try { recipient = returnRecipientPayload(choice.delivery_type); }
       catch(err) { status.textContent = err.message; return; }
