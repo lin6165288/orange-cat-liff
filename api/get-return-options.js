@@ -50,6 +50,7 @@ export default async function handler(req, res) {
   }
 
   res.setHeader("Cache-Control", "no-store");
+  res.setHeader("X-Return-Version", "4.36");
   // Reuse this existing Vercel function for search (keeps the function count unchanged).
   if (req.body?.action === "search_stores") {
     try {
@@ -60,41 +61,79 @@ export default async function handler(req, res) {
     }
   }
   let conn;
+  let stage = "DB";
   try {
     conn = await mysql.createConnection(dbConfig());
+    stage = "AUTH";
     const customerName = await verifiedCustomer(conn, req);
 
-    // Keep every arrived, unreturned order visible. Match submission's
-    // order-level guard and never expose another customer's request details.
-    const [rows] = await conn.execute(
+    // Use the same eligibility query as v4.34 and the submission endpoint.
+    stage = "ORD";
+    const [eligible] = await conn.execute(
       `
-      SELECT o.order_id, o.order_time, o.platform, o.tracking_number,
-             o.weight_kg, o.is_early_returned,
-             CASE WHEN active_req.request_id IS NULL THEN NULL
-                  WHEN LOWER(TRIM(active_req.customer_name)) = LOWER(TRIM(o.customer_name))
-                  THEN active_req.status ELSE 'review' END AS request_status,
-             CASE WHEN LOWER(TRIM(active_req.customer_name)) = LOWER(TRIM(o.customer_name))
-                  THEN active_req.request_id ELSE NULL END AS request_id
+      SELECT
+        o.order_id,
+        o.order_time,
+        o.platform,
+        o.tracking_number,
+        o.weight_kg,
+        o.is_early_returned
       FROM orders o
-      LEFT JOIN customer_return_requests active_req ON active_req.request_id = (
-        SELECT rr.request_id
-        FROM customer_return_request_items ri
-        INNER JOIN customer_return_requests rr ON rr.request_id = ri.request_id
-        WHERE ri.order_id = o.order_id
-          AND rr.status IN ('pending','processed')
-        ORDER BY rr.request_id DESC
-        LIMIT 1
-      )
       WHERE LOWER(TRIM(o.customer_name)) = LOWER(TRIM(?))
         AND COALESCE(o.is_returned, 0) = 0
         AND COALESCE(o.order_status, '正常') <> '取消'
         AND COALESCE(o.is_arrived, 0) = 1
+        AND NOT EXISTS (
+          SELECT 1
+          FROM customer_return_request_items ri
+          INNER JOIN customer_return_requests rr
+            ON rr.request_id = ri.request_id
+          WHERE ri.order_id = o.order_id
+            AND rr.status IN ('pending','processed')
+        )
       ORDER BY o.order_id DESC
       `,
       [customerName]
     );
-    const orders = rows.filter(row => !row.request_status);
-    const requestedOrders = rows.filter(row => row.request_status);
+
+    // Read optional status information separately. Join only numeric IDs:
+    // orders and customer_return_requests may use different MySQL collations.
+    stage = "REQ";
+    const requested = new Map();
+    let statusUnavailable = false;
+    try {
+      const [matches] = await conn.execute(`
+        SELECT o.order_id, o.order_time, o.platform, o.tracking_number,
+               o.weight_kg, o.is_early_returned,
+               rr.request_id, rr.status AS request_status,
+               rr.customer_name AS request_owner
+        FROM orders o
+        INNER JOIN customer_return_request_items ri ON ri.order_id = o.order_id
+        INNER JOIN customer_return_requests rr ON rr.request_id = ri.request_id
+        WHERE LOWER(TRIM(o.customer_name)) = LOWER(TRIM(?))
+          AND COALESCE(o.is_returned, 0) = 0
+          AND COALESCE(o.order_status, '正常') <> '取消'
+          AND COALESCE(o.is_arrived, 0) = 1
+          AND rr.status IN ('pending','processed')
+        ORDER BY o.order_id DESC, rr.request_id DESC
+      `, [customerName]);
+      const owner = customerName.trim().toLowerCase();
+      for (const {request_owner, ...row} of matches) {
+        const id = String(row.order_id);
+        if (requested.has(id)) continue;
+        if (String(request_owner ?? "").trim().toLowerCase() !== owner) {
+          row.request_id = null;
+          row.request_status = "review";
+        }
+        requested.set(id, row);
+      }
+    } catch (err) {
+      statusUnavailable = true;
+      console.warn("return-options R436-REQ", err.code || err.name);
+    }
+    // If a new request was submitted between reads, do not list it twice.
+    const orders = eligible.filter(row => !requested.has(String(row.order_id)));
+    const requestedOrders = [...requested.values()];
     if (req.body?.action === "return_summary") {
       return res.status(200).json({
         success: true,
@@ -104,7 +143,9 @@ export default async function handler(req, res) {
     }
 
     const minReturnDate = taipeiTomorrowISO();
+    stage = "RATE";
     const shippingRates = await readShippingRates(conn);
+    stage = "BATCH";
     const [batches] = await conn.execute(`
       SELECT
         batch_id,
@@ -124,6 +165,7 @@ export default async function handler(req, res) {
         batch_id DESC
     `, [minReturnDate]);
 
+    stage = "PENDING";
     const [pendingRequests] = await conn.execute(
       `
       SELECT
@@ -150,15 +192,16 @@ export default async function handler(req, res) {
       batches,
       orders,
       requested_orders: requestedOrders,
+      status_unavailable: statusUnavailable,
       pending_requests: pendingRequests
     });
 
   } catch (err) {
-    console.error("get-return-options error:", err.code || err.name);
+    console.error("return-options R436-" + stage, err.code || err.name);
 
     return res.status(err instanceof ReturnInputError ? 401 : 500).json({
       success: false,
-      error: err instanceof ReturnInputError ? err.message : "運回資料讀取失敗，請稍後再試"
+      error: err instanceof ReturnInputError ? err.message : `請稍後再試（R436-${stage}）`
     });
   } finally {
     if (conn) await conn.end();
