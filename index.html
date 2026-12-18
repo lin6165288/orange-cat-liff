@@ -2037,6 +2037,24 @@
       margin-top: 13px;
     }
 
+    .return-select-all,.return-recipient-consent{display:flex;align-items:center;gap:10px;font-size:14px;line-height:1.5;color:var(--text,#39342e);margin:0 0 12px;cursor:pointer}
+    .return-select-all input,.return-recipient-consent input{width:18px;height:18px;flex:none;accent-color:#ee9833}
+    .return-recipient-fields{display:grid;gap:12px;margin-top:12px}
+    #returnRecipientForm .return-field input{width:100%;min-width:0;padding:13px 12px;font:inherit;color:#333;background:#fff;border:1px solid #dedbd5;border-radius:11px;outline:none}
+    #returnRecipientForm .return-field input:focus{border-color:#ee9833;box-shadow:0 0 0 2px #fff0dc}
+    .return-required{color:#ca7720}
+    .return-store-search{display:flex;align-items:stretch;gap:8px}
+    .return-store-search button{white-space:nowrap;padding:0 15px;border:1px solid #ed9a3b;background:#fff6e9;border-radius:11px;color:#b66d16;font:inherit;font-weight:700;cursor:pointer}
+    .return-store-results{max-height:320px;overflow:auto;display:grid;gap:6px}
+    .return-store-result{display:flex;flex-direction:column;align-items:flex-start;text-align:left;padding:12px;border:1px solid #e7e3dd;border-radius:11px;background:#fff;font:inherit;color:#302b25;cursor:pointer}
+    .return-store-result strong{font-size:15px}.return-store-result small{margin-top:3px;color:#777;line-height:1.4}
+    .return-store-status{font-size:13px;color:#777;line-height:1.5;margin:5px 0}
+    .return-store-selected{border:1px solid #edb56b;border-radius:12px;background:#fff6e9;padding:12px;font-size:14px;line-height:1.6;white-space:pre-line;overflow-wrap:anywhere}
+    .return-store-fallback{font-size:13px;color:#8b671f;margin-top:8px}.return-store-fallback summary{cursor:pointer}.return-store-fallback a{display:block;color:#b66d16;margin:10px 0}
+    .return-recipient-consent{margin-top:16px;align-items:flex-start;font-size:12px;color:#716b64}
+    .return-recipient-consent input{margin-top:1px}
+    .return-recipient-fields.hidden,.return-select-all.hidden{display:none}
+
     .return-field {
       display: flex;
       flex-direction: column;
@@ -3512,6 +3530,9 @@
               選擇要運回的包裹
             </div>
 
+            <label id="returnSelectAllWrap" class="return-select-all">
+              <input id="returnSelectAll" type="checkbox"> 全選可運回包裹
+            </label>
             <div id="returnOrdersList" class="return-order-list"></div>
 
             <div id="returnNoOrders" class="empty-state hidden" style="margin-top:12px;">
@@ -3560,6 +3581,57 @@
               </div>
             </div>
 
+          </div>
+          <div style="height:10px"></div>
+          <div class="return-flow-card">
+            <div class="return-step-title"><span class="return-step-no">4</span>填寫收件資訊</div>
+            <form id="returnRecipientForm" autocomplete="off" novalidate>
+              <div class="return-form-grid">
+                <div class="return-field">
+                  <label for="returnRecipientName">收件人姓名 <span class="return-required">*</span></label>
+                  <input id="returnRecipientName" type="text" minlength="2" maxlength="50" placeholder="請輸入真實姓名" required>
+                </div>
+                <div class="return-field">
+                  <label for="returnRecipientPhone">收件人手機 <span class="return-required">*</span></label>
+                  <input id="returnRecipientPhone" type="tel" inputmode="numeric" maxlength="13" placeholder="09xxxxxxxx" required>
+                </div>
+              </div>
+              <div id="returnHomeRecipient" class="return-recipient-fields">
+                <div class="return-field">
+                  <label for="returnRecipientId">身分證字號 <span class="return-required">*</span></label>
+                  <input id="returnRecipientId" type="text" maxlength="10" autocapitalize="characters" spellcheck="false" placeholder="身分證／居留證字號" required>
+                </div>
+                <div class="return-field">
+                  <label for="returnRecipientAddress">收件地址 <span class="return-required">*</span></label>
+                  <input id="returnRecipientAddress" type="text" maxlength="250" placeholder="縣市、區、路街、門牌、樓層" required>
+                </div>
+              </div>
+              <div id="returnShopRecipient" class="return-recipient-fields hidden">
+                <div class="return-field">
+                  <label for="returnStoreSearch">7-ELEVEN 取件門市 <span class="return-required">*</span></label>
+                  <div class="return-store-search">
+                    <input id="returnStoreSearch" type="search" maxlength="40" placeholder="輸入門市名稱、地址或6碼店號" autocomplete="off">
+                    <button id="returnStoreSearchBtn" type="button">搜尋</button>
+                  </div>
+                  <div id="returnStoreStatus" class="return-store-status" aria-live="polite"></div>
+                  <div id="returnStoreResults" class="return-store-results"></div>
+                  <div id="returnStoreSelected" class="return-store-selected hidden" aria-live="polite"></div>
+                  <details id="returnStoreFallback" class="return-store-fallback">
+                    <summary>找不到門市？手動填寫店號</summary>
+                    <a href="https://emap.pcsc.com.tw/" target="_blank" rel="noopener noreferrer">7-ELEVEN 官方門市查詢 ↗</a>
+                    <label for="returnManualCode">6 碼門市店號</label>
+                    <div class="return-store-search">
+                      <input id="returnManualCode" type="text" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" placeholder="例如 012345">
+                      <button id="returnManualConfirm" type="button">確認</button>
+                    </div>
+                  </details>
+                </div>
+              </div>
+              <label class="return-recipient-consent">
+                <input id="returnRecipientConsent" type="checkbox" required>
+                <span>我確認收件資料正確，並同意橘貓代購及配送／清關服務商僅為本次運回使用這些資料。不會儲存為會員常用地址。</span>
+              </label>
+            </form>
             <button id="returnSubmitButton" class="return-submit" type="button" disabled>
               送出運回申請
             </button>
@@ -4854,7 +4926,7 @@
 
     document
       .getElementById("returnDeliveryMethod")
-      .addEventListener("change", renderReturnBatchOptions);
+      .addEventListener("change", () => { renderReturnBatchOptions(); toggleReturnRecipient(); });
 
     document
       .getElementById("returnShippingBatch")
@@ -4864,6 +4936,33 @@
       .getElementById("returnHomeDate")
       .addEventListener("input", updateReturnSummary);
 
+    document.getElementById("returnSelectAll").addEventListener("change", e => {
+      document.querySelectorAll('#returnOrdersList input[type="checkbox"]').forEach(box => box.checked = e.currentTarget.checked);
+      updateReturnSummary();
+    });
+    document.getElementById("returnRecipientForm").addEventListener("submit", e => e.preventDefault());
+    document.getElementById("returnStoreSearchBtn").addEventListener("click", searchReturnStores);
+    document.getElementById("returnStoreSearch").addEventListener("input", () => {
+      selectedReturnStore = null;
+      ++returnStoreSearchSequence;
+      document.getElementById("returnStoreSelected").classList.add("hidden");
+      document.getElementById("returnStoreResults").replaceChildren();
+      document.getElementById("returnStoreStatus").textContent = "";
+    });
+    document.getElementById("returnStoreSearch").addEventListener("keydown", e => {
+      if (e.key === "Enter") { e.preventDefault(); searchReturnStores(); }
+    });
+    document.getElementById("returnManualCode").addEventListener("input", () => {
+      if (selectedReturnStore?.manual) {
+        selectedReturnStore=null;
+        document.getElementById("returnStoreSelected").classList.add("hidden");
+      }
+    });
+    document.getElementById("returnManualConfirm").addEventListener("click", () => {
+      const code = document.getElementById("returnManualCode").value.trim();
+      if (!/^\d{6}$/.test(code)) { document.getElementById("returnStoreStatus").textContent = "請填寫正確六碼店號。"; return; }
+      selectReturnStore({code,name:"",address:"",manual:true});
+    });
     document
       .getElementById("returnSubmitButton")
       .addEventListener("click", submitReturnRequest);
@@ -4990,6 +5089,7 @@
     function closeMemberSubpages(shouldScroll = true) {
       ordersSubpage.classList.remove("active");
       forwardingSubpage.classList.remove("active");
+      if (returnRequestSubpage.classList.contains("active")) resetReturnRecipient();
       returnRequestSubpage.classList.remove("active");
       couponsSubpage.classList.remove("active");
       memberMainView.style.display = "";
@@ -5549,6 +5649,97 @@
         ? parts.slice(1).join("｜") : "船班後預計 6～8 天到超商";
     }
 
+    let selectedReturnStore = null, returnStoreSearchSequence = 0, returnSubmitting = false;
+
+    function selectReturnStore(store) {
+      ++returnStoreSearchSequence;
+      selectedReturnStore = store;
+      const selected = document.getElementById("returnStoreSelected");
+      selected.textContent = store.manual ? "已選擇店號 " + store.code + "（手動輸入）" :
+        "✓ " + store.name + "｜" + store.code + "\n" + store.address;
+      selected.classList.remove("hidden");
+      document.getElementById("returnStoreResults").replaceChildren();
+      document.getElementById("returnStoreStatus").textContent = "";
+      document.getElementById("returnStoreFallback").open = false;
+    }
+
+    async function searchReturnStores() {
+      const query = document.getElementById("returnStoreSearch").value.trim();
+      const status = document.getElementById("returnStoreStatus");
+      const list = document.getElementById("returnStoreResults");
+      const sequence = ++returnStoreSearchSequence;
+      selectedReturnStore = null;
+      document.getElementById("returnStoreSelected").classList.add("hidden");
+      list.replaceChildren();
+      if (query.length < 2) { status.textContent="請至少輸入兩個字。"; return; }
+      status.textContent = "正在查詢門市…";
+      try {
+        const response = await fetch("/api/get-return-options", {
+          method:"POST",headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({action:"search_stores",query})
+        });
+        const result = await response.json();
+        if (sequence !== returnStoreSearchSequence) return;
+        if (!response.ok || !result.success) throw new Error();
+        status.textContent = result.stores.length ? "請選擇取件門市" : "找不到符合的門市，可換關鍵字或使用官方查詢。";
+        for (const store of result.stores) {
+          const button = document.createElement("button");
+          button.type="button"; button.className="return-store-result";
+          const name=document.createElement("strong"), address=document.createElement("small");
+          name.textContent=store.name+"｜"+store.code; address.textContent=store.address;
+          button.append(name,address); button.addEventListener("click",()=>selectReturnStore(store));
+          list.append(button);
+        }
+      } catch {
+        if (sequence !== returnStoreSearchSequence) return;
+        status.textContent = "門市查詢暫時無法使用，請改用官方查詢並填入六碼店號。";
+        document.getElementById("returnStoreFallback").open=true;
+      }
+    }
+
+    function toggleReturnRecipient() {
+      const home = document.getElementById("returnDeliveryMethod").value === "home_delivery";
+      document.getElementById("returnHomeRecipient").classList.toggle("hidden",!home);
+      document.getElementById("returnShopRecipient").classList.toggle("hidden",home);
+      for (const id of ["returnRecipientId","returnRecipientAddress"]) {
+        document.getElementById(id).disabled=!home;
+        document.getElementById(id).required=home;
+      }
+      // Different delivery method requires a new acknowledgement.
+      document.getElementById("returnRecipientConsent").checked=false;
+    }
+    function resetReturnRecipient() {
+      document.getElementById("returnRecipientForm").reset();
+      ++returnStoreSearchSequence; selectedReturnStore=null;
+      document.getElementById("returnStoreSelected").classList.add("hidden");
+      document.getElementById("returnStoreSelected").textContent="";
+      document.getElementById("returnStoreResults").replaceChildren();
+      document.getElementById("returnStoreStatus").textContent="";
+      document.getElementById("returnStoreFallback").open=false;
+      toggleReturnRecipient();
+    }
+    function returnRecipientPayload(type) {
+      const field=id=>document.getElementById(id).value.trim();
+      const name=field("returnRecipientName"),phone=field("returnRecipientPhone").replace(/[ -]/g,"");
+      if (name.length<2 || name.length>50 || /[0-9]/.test(name)) throw new Error("請填寫收件人真實姓名。");
+      if (!/^09\d{8}$/.test(phone)) throw new Error("請填寫 09 開頭的 10 碼手機。");
+      let data={name,phone,consent:document.getElementById("returnRecipientConsent").checked};
+      if(type==="home_delivery"){
+        const id_number=field("returnRecipientId").toUpperCase(), address=field("returnRecipientAddress");
+        if (!/^[A-Z][1289]\d{8}$/.test(id_number)) throw new Error("請填寫正確的身分證／居留證字號格式。");
+        if(address.length<6) throw new Error("請填寫完整收件地址。");
+        Object.assign(data,{id_number,address});
+      } else {
+        if (!selectedReturnStore || !/^\d{6}$/.test(selectedReturnStore.code)) throw new Error("請選擇 7-ELEVEN 取件門市。");
+        Object.assign(data,{store_code:selectedReturnStore.code,store_name:selectedReturnStore.name,store_address:selectedReturnStore.address,store_manual:!!selectedReturnStore.manual});
+      }
+      if (!data.consent) throw new Error("請確認收件資料用途並勾選同意。");
+      return data;
+    }
+    function returnAuthHeaders() {
+      const token = typeof liff !== "undefined" && liff.getAccessToken();
+      return {"Content-Type":"application/json", ...(token ? {Authorization:"Bearer "+token} : {})};
+    }
     function selectedReturnOrders() {
       const selectedIds = Array.from(
         document.querySelectorAll(
@@ -5564,6 +5755,13 @@
     function updateReturnSummary() {
       const selected = selectedReturnOrders();
       const count = selected.length;
+      const selectAll = document.getElementById("returnSelectAll");
+      if (selectAll) {
+        const boxes = [...document.querySelectorAll('#returnOrdersList input[type="checkbox"]')];
+        selectAll.checked=boxes.length>0 && boxes.every(box=>box.checked);
+        selectAll.indeterminate=boxes.some(box=>box.checked) && !selectAll.checked;
+        document.getElementById("returnSelectAllWrap").classList.toggle("hidden",!boxes.length);
+      }
       const totalWeight = selected.reduce(
         (sum, order) => sum + Number(order.weight_kg || 0),
         0
@@ -5602,10 +5800,13 @@
 
       const submit = document.getElementById("returnSubmitButton");
       if (submit) {
-        submit.disabled = count === 0 || !hasValidShippingChoice;
+        submit.disabled = returnSubmitting || count === 0 || !hasValidShippingChoice;
       }
     }
 
+    function escapeReturnText(value, fallback="—") {
+      return safeText(value,fallback).replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;").replaceAll("'","&#39;");
+    }
     function renderReturnOrders() {
       const list = document.getElementById("returnOrdersList");
       const empty = document.getElementById("returnNoOrders");
@@ -5621,11 +5822,11 @@
 
       list.innerHTML = returnOptions.orders.map(order => `
         <label class="return-order-card">
-          <input type="checkbox" value="${order.order_id}">
+          <input type="checkbox" value="${Number(order.order_id)}">
           <div class="return-order-head">
             <div class="return-order-platform">
-              ${safeText(order.platform, "未填平台")}
-              · #${safeText(order.order_id)}
+              ${escapeReturnText(order.platform, "未填平台")}
+              · #${escapeReturnText(order.order_id)}
             </div>
             <div class="return-order-date">
               ${formatDate(order.order_time)}
@@ -5633,7 +5834,7 @@
           </div>
           <div class="return-order-meta">
             <span class="return-order-track">
-              單號 ${safeText(order.tracking_number)}
+              單號 ${escapeReturnText(order.tracking_number)}
             </span>
             <span class="return-order-weight">
               ${Number(order.weight_kg || 0).toFixed(2)} kg
@@ -5666,12 +5867,12 @@
       list.innerHTML = pending.map(req => `
         <div class="pending-request-card">
           <div class="pending-request-head">
-            <strong>申請 #${safeText(req.request_id)}</strong>
+            <strong>申請 #${escapeReturnText(req.request_id)}</strong>
             <span class="pending-request-status">待處理</span>
           </div>
           <div class="pending-request-meta">
-            ${safeText(req.selected_shipping_batch)}<br>
-            ${safeText(req.delivery_method)}
+            ${escapeReturnText(req.selected_shipping_batch)}<br>
+            ${escapeReturnText(req.delivery_method)}
             · ${Number(req.total_count || 0)} 件
             · ${Number(req.total_weight || 0).toFixed(2)} kg
             · NT$${Math.round(Number(req.estimated_fee || 0)).toLocaleString("zh-TW")}
@@ -5688,16 +5889,11 @@
       loading.classList.remove("hidden");
       content.classList.add("hidden");
       status.textContent = "";
+      resetReturnRecipient();
 
       try {
         const res = await fetch("/api/get-return-options", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json"
-          },
-          body: JSON.stringify({
-            customer_name: currentCustomerName
-          })
+          method: "POST", headers: returnAuthHeaders(), body: JSON.stringify({})
         });
 
         const result = await res.json();
@@ -5729,11 +5925,12 @@
         loading.classList.add("hidden");
         content.classList.remove("hidden");
       } catch (err) {
-        console.error("get-return-options error:", err);
-        loading.innerHTML = `
-          <div class="empty-title">運回資料讀取失敗</div>
-          <div class="empty-desc">請稍後重新進入此頁。</div>
-        `;
+        console.error("get-return-options failed");
+        loading.replaceChildren();
+        const title=document.createElement("div"),description=document.createElement("div");
+        title.className="empty-title"; title.textContent="運回資料讀取失敗";
+        description.className="empty-desc"; description.textContent=err.message || "請稍後重新進入此頁。";
+        loading.append(title,description);
       }
     }
 
@@ -5753,19 +5950,19 @@
       const button = document.getElementById("returnSubmitButton");
       const status = document.getElementById("returnSubmitStatus");
 
-      if (!selected.length || !choice) return;
-
+      if (!selected.length || !choice || returnSubmitting) return;
+      let recipient;
+      try { recipient = returnRecipientPayload(choice.delivery_type); }
+      catch(err) { status.textContent = err.message; return; }
+      returnSubmitting = true;
       button.disabled = true;
       status.textContent = "送出中...";
 
       try {
         const res = await fetch("/api/submit-return-request", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json"
-          },
+          method: "POST", headers: returnAuthHeaders(),
           body: JSON.stringify({
-            customer_name: currentCustomerName,
+            recipient,
             order_ids: selected.map(order => Number(order.order_id)),
             ...choice
           })
@@ -5785,8 +5982,10 @@
         showToast("運回申請已送出");
         await loadReturnOptions();
       } catch (err) {
-        console.error("submit-return-request error:", err);
+        console.error("submit-return-request failed");
         status.textContent = `❌ ${err.message || "送出失敗，請稍後再試。"}`;
+      } finally {
+        returnSubmitting=false;
         updateReturnSummary();
       }
     }

@@ -1,5 +1,6 @@
 import mysql from "mysql2/promise";
 import nodemailer from "nodemailer";
+import { verifiedCustomer, validateRecipient, encryptionKey, encryptRecipient, ReturnInputError } from "../lib/return-security.js";
 
 function dbConfig() {
   return {
@@ -11,41 +12,69 @@ function dbConfig() {
   };
 }
 
-function billableWeight(weight, kind) {
-  const n = Math.max(0, Number(weight || 0));
-
-  if (n <= 0) return 0;
-
-  const rounded = Math.ceil(n / 0.5) * 0.5;
-
-  return kind === "forwarding"
-    ? Math.max(1, rounded)
-    : Math.max(0.5, rounded);
+function normalizeShippingRates(values = {}) {
+  const rate = (value, fallback) => {
+    const n = Number(value);
+    return Number.isFinite(n) && n >= 0.01 && n <= 100000 &&
+      Math.abs(n * 100 - Math.round(n * 100)) < 1e-7 ? n : fallback;
+  };
+  return {
+    purchase_shipping_rate: rate(values?.purchase_shipping_rate, 70),
+    forwarding_shipping_rate: rate(values?.forwarding_shipping_rate, 90)
+  };
 }
 
-function calculateFee(orders) {
-  let forwardingWeight = 0;
-  let purchaseWeight = 0;
-
+function calculateShippingEstimate(orders, deliveryType, values = {}) {
+  const rates = normalizeShippingRates(values);
+  let forwardingGrams = 0;
+  let purchaseGrams = 0;
   for (const order of orders) {
-    const weight = Math.max(0, Number(order.weight_kg || 0));
-
-    if (order.platform === "集運") {
-      forwardingWeight += weight;
-    } else {
-      purchaseWeight += weight;
+    const weight = Number(order.weight_kg || 0);
+    if (!Number.isFinite(weight) || weight <= 0) continue;
+    // 訂單重量最多三位小數；使用整數克避免 0.5 kg 邊界的浮點誤差。
+    const grams = Math.round(weight * 1000);
+    if (order.platform === "集運") forwardingGrams += grams;
+    else purchaseGrams += grams;
+  }
+  const steps = (grams, minimum) =>
+    grams > 0 ? Math.max(minimum, Math.ceil(grams / 500)) : 0;
+  // 每一級距 = 0.5 kg；集運至少 1 kg，代購至少 0.5 kg。
+  let forwardingSteps = steps(forwardingGrams, 2);
+  let purchaseSteps = steps(purchaseGrams, 1);
+  if (deliveryType === "home_delivery") {
+    // 宅配：有實重的單一分類至少 2 kg；混合兩分類且計費不足
+    // 2 kg 時，各以 1 kg 計費。集運仍保留原本的 1 kg 最低。
+    if (forwardingSteps && purchaseSteps) {
+      if (forwardingSteps + purchaseSteps < 4) {
+        forwardingSteps = 2;
+        purchaseSteps = 2;
+      }
+    } else if (forwardingSteps) {
+      forwardingSteps = Math.max(4, forwardingSteps);
+    } else if (purchaseSteps) {
+      purchaseSteps = Math.max(4, purchaseSteps);
     }
   }
+  // 費率以分計算，最後一次四捨五入至台幣整元。
+  const halfCents =
+    forwardingSteps * Math.round(rates.forwarding_shipping_rate * 100) +
+    purchaseSteps * Math.round(rates.purchase_shipping_rate * 100);
+  return {
+    forwardingBill: forwardingSteps / 2,
+    purchaseBill: purchaseSteps / 2,
+    fee: Math.round(halfCents / 200)
+  };
+}
 
-  const forwardingBill =
-    billableWeight(forwardingWeight, "forwarding");
-  const purchaseBill =
-    billableWeight(purchaseWeight, "purchase");
-
-  return Math.round(
-    forwardingBill * 90 +
-    purchaseBill * 70
-  );
+async function readShippingRates(conn) {
+  const [rows] = await conn.execute(`
+    SELECT setting_key, setting_value
+    FROM site_settings
+    WHERE setting_key IN ('purchase_shipping_rate', 'forwarding_shipping_rate')
+  `);
+  return normalizeShippingRates(Object.fromEntries(
+    rows.map(row => [row.setting_key, row.setting_value])
+  ));
 }
 
 function deliveryLabel(value) {
@@ -187,6 +216,32 @@ async function sendReturnRequestNotification({
   return true;
 }
 
+// 台灣時間 UTC+8；禁止申請今天或過去的運回日期。
+function taipeiTomorrowISO() {
+  return new Date(Date.now() + (8 + 24) * 60 * 60 * 1000)
+    .toISOString().slice(0, 10);
+}
+
+function parseHomeShipDate(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const date = new Date(value + "T00:00:00.000Z");
+  if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== value) {
+    return null;
+  }
+  return date;
+}
+
+function homeShippingBatchText(value) {
+  const date = parseHomeShipDate(value);
+  if (!date) throw new Error("請選擇有效宅配日期");
+  const arrival = (days) => {
+    const arrivalDate = new Date(date.getTime() + days * 86400000);
+    return `${arrivalDate.getUTCMonth() + 1}/${arrivalDate.getUTCDate()}`;
+  };
+  // 儲存完整 ISO 日期快照；後台 v3.28.11 會顯示精簡的 M/D 船班。
+  return `${value} 船班｜預計 ${arrival(4)}～${arrival(6)} 到貨`;
+}
+
 export default async function handler(req, res) {
   if (req.method !== "POST") {
     return res.status(405).json({
@@ -195,8 +250,7 @@ export default async function handler(req, res) {
     });
   }
 
-  const customerName =
-    String(req.body?.customer_name || "").trim();
+  res.setHeader("Cache-Control", "no-store");
 
   const orderIds = Array.isArray(req.body?.order_ids)
     ? [...new Set(
@@ -215,14 +269,7 @@ export default async function handler(req, res) {
   const deliveryType =
     String(req.body?.delivery_type || "").trim();
 
-  if (!customerName) {
-    return res.status(400).json({
-      success: false,
-      error: "缺少會員姓名"
-    });
-  }
-
-  if (!orderIds.length) {
+  if (!orderIds.length || orderIds.length > 2000) {
     return res.status(400).json({
       success: false,
       error: "請至少選擇一筆包裹"
@@ -236,10 +283,17 @@ export default async function handler(req, res) {
     });
   }
 
-  if (
-    deliveryType === "shop_delivery" &&
-    (!Number.isInteger(batchId) || batchId <= 0)
-  ) {
+  const minReturnDate = taipeiTomorrowISO();
+  const homeShipDate = String(req.body?.home_ship_date || "").trim();
+
+  if (deliveryType === "home_delivery") {
+    if (!parseHomeShipDate(homeShipDate) || homeShipDate < minReturnDate) {
+      return res.status(400).json({
+        success: false,
+        error: "宅配運回日期最早為明天，請重新選擇"
+      });
+    }
+  } else if (!Number.isInteger(batchId) || batchId <= 0) {
     return res.status(400).json({
       success: false,
       error: "請選擇有效船班"
@@ -249,38 +303,38 @@ export default async function handler(req, res) {
   let conn;
 
   try {
+    const recipient = validateRecipient(req.body?.recipient, deliveryType);
+    const key = encryptionKey();
     conn = await mysql.createConnection(dbConfig());
+    const customerName = await verifiedCustomer(conn, req);
     await conn.beginTransaction();
 
-    let selectedShippingBatch = "宅配｜每日皆可申請｜預計 4–6 天到貨";
+    let selectedShippingBatch;
 
-    if (deliveryType === "shop_delivery") {
+    if (deliveryType === "home_delivery") {
+      // 每天皆有宅配船班，完全不依賴 shipping_batches。
+      selectedShippingBatch = homeShippingBatchText(homeShipDate);
+    } else {
+      // 賣貨便僅可選擇後台已設定、啟用且最早為明天的船班。
       const [batchRows] = await conn.execute(
         `
-        SELECT
-          batch_id,
-          batch_text,
-          delivery_type
+        SELECT batch_id, batch_text
         FROM shipping_batches
         WHERE batch_id = ?
           AND is_active = 1
+          AND delivery_type = 'shop_delivery'
+          AND ship_date IS NOT NULL
+          AND ship_date >= ?
         LIMIT 1
         FOR UPDATE
         `,
-        [batchId]
+        [batchId, minReturnDate]
       );
 
       if (!batchRows.length) {
-        throw new Error("所選船班目前已停用，請重新選擇");
+        throw new Error("所選船班已過期或停用（最早可選明天），請重新選擇");
       }
-
-      const batch = batchRows[0];
-
-      if (batch.delivery_type !== deliveryType) {
-        throw new Error("船班與台灣端寄送方式不一致");
-      }
-
-      selectedShippingBatch = batch.batch_text;
+      selectedShippingBatch = batchRows[0].batch_text;
     }
 
     const placeholders =
@@ -305,7 +359,7 @@ export default async function handler(req, res) {
           INNER JOIN customer_return_requests rr
             ON rr.request_id = ri.request_id
           WHERE ri.order_id = o.order_id
-            AND rr.status = 'pending'
+            AND rr.status IN ('pending','processed')
         )
       FOR UPDATE
       `,
@@ -324,7 +378,8 @@ export default async function handler(req, res) {
       0
     );
 
-    const estimatedFee = calculateFee(orders);
+    const shippingRates = await readShippingRates(conn);
+    const estimatedFee = calculateShippingEstimate(orders, deliveryType, shippingRates).fee;
 
     const [insertResult] = await conn.execute(
       `
@@ -350,6 +405,10 @@ export default async function handler(req, res) {
     );
 
     const requestId = insertResult.insertId;
+    await conn.execute(
+      "INSERT INTO customer_return_recipients (request_id, recipient_ciphertext) VALUES (?, ?)",
+      [requestId, encryptRecipient(recipient, requestId, key)]
+    );
 
     for (const order of orders) {
       await conn.execute(
@@ -408,11 +467,11 @@ export default async function handler(req, res) {
       } catch {}
     }
 
-    console.error("submit-return-request error:", err);
+    console.error("submit-return-request error:", err.code || err.name);
 
     return res.status(400).json({
       success: false,
-      error: err.message
+      error: err instanceof ReturnInputError || (!err.code && ["所選船班已過期或停用（最早可選明天），請重新選擇","部分包裹已不符合運回條件，請重新整理後再申請"].includes(err.message)) ? err.message : "運回申請未送出，請稍後再試"
     });
   } finally {
     if (conn) await conn.end();

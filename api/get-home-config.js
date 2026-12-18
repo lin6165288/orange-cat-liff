@@ -1,5 +1,17 @@
 import mysql from "mysql2/promise";
 
+function normalizeShippingRates(values = {}) {
+  const rate = (value, fallback) => {
+    const n = Number(value);
+    return Number.isFinite(n) && n >= 0.01 && n <= 100000 &&
+      Math.abs(n * 100 - Math.round(n * 100)) < 1e-7 ? n : fallback;
+  };
+  return {
+    purchase_shipping_rate: rate(values?.purchase_shipping_rate, 70),
+    forwarding_shipping_rate: rate(values?.forwarding_shipping_rate, 90)
+  };
+}
+
 export default async function handler(req, res) {
   if (req.method !== "GET") {
     return res.status(405).json({
@@ -25,7 +37,9 @@ export default async function handler(req, res) {
       WHERE setting_key IN (
         'current_exchange_rate',
         'payment_exchange_rate',
-        'orders_last_update_time'
+        'orders_last_update_time',
+        'purchase_shipping_rate',
+        'forwarding_shipping_rate'
       )
     `);
 
@@ -107,6 +121,7 @@ export default async function handler(req, res) {
         settings.payment_exchange_rate ?? settings.current_exchange_rate ?? null,
       orders_last_update_time:
         settings.orders_last_update_time ?? null,
+      shipping_rates: normalizeShippingRates(settings),
       shipping_batches: shippingBatches,
       shipping_value:
         shippingBatches.length > 0
