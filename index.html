@@ -3641,7 +3641,7 @@
               </div>
               <label class="return-recipient-consent">
                 <input id="returnRecipientConsent" type="checkbox" required>
-                <span>我確認收件資料正確，並同意橘貓代購及配送／清關服務商僅為本次運回使用這些資料。不會儲存為會員常用地址。</span>
+                <span>我確認收件資料正確。</span>
               </label>
             </form>
             <button id="returnSubmitButton" class="return-submit" type="button" disabled>
@@ -5759,7 +5759,7 @@
         if (!selectedReturnStore || !/^\d{6}$/.test(selectedReturnStore.code)) throw new Error("請選擇 7-ELEVEN 取件門市。");
         Object.assign(data,{store_code:selectedReturnStore.code,store_name:selectedReturnStore.name,store_address:selectedReturnStore.address,store_manual:!!selectedReturnStore.manual});
       }
-      if (!data.consent) throw new Error("請確認收件資料用途並勾選同意。");
+      if (!data.consent) throw new Error("請勾選「我確認收件資料正確」。");
       return data;
     }
     function returnAuthHeaders() {
