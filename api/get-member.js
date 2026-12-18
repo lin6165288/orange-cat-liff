@@ -1,3 +1,4 @@
+import { verifiedLineProfile, ReturnInputError } from "../lib/return-security.js";
 import mysql from "mysql2/promise";
 
 function dbConfig() {
@@ -158,21 +159,9 @@ export default async function handler(req, res) {
     });
   }
 
-  const lineUserId =
-    typeof req.body?.line_user_id === "string"
-      ? req.body.line_user_id.trim()
-      : "";
-
-  if (!lineUserId) {
-    return res.status(400).json({
-      success: false,
-      error: "LINE_USER_ID_REQUIRED"
-    });
-  }
-
   let conn;
-
   try {
+    const {userId:lineUserId} = await verifiedLineProfile(req);
     conn = await mysql.createConnection(
       dbConfig()
     );
@@ -185,8 +174,8 @@ export default async function handler(req, res) {
         member_level,
         line_name
       FROM members
-      WHERE line_user_id = ?
-      LIMIT 1
+      WHERE CAST(line_user_id AS BINARY) = CAST(? AS BINARY)
+      LIMIT 2
       `,
       [lineUserId]
     );
@@ -198,6 +187,7 @@ export default async function handler(req, res) {
       });
     }
 
+    if (rows.length !== 1) return res.status(409).json({success:false,error:"會員綁定重複，請聯絡客服"});
     const member = rows[0];
 
     const {
@@ -229,19 +219,9 @@ export default async function handler(req, res) {
     });
 
   } catch (err) {
-    console.error(
-      "get-member fatal error:",
-      err
-    );
-
-    return res.status(500).json({
-      success: false,
-      error:
-        err?.code ||
-        err?.message ||
-        "MEMBER_API_FAILED"
-    });
-
+    if (err instanceof ReturnInputError) return res.status(401).json({success:false,error:err.message});
+    console.error("get-member", err.code || err.name);
+    return res.status(500).json({success:false,error:"會員資料暫時無法讀取"});
   } finally {
     await safeClose(conn);
   }

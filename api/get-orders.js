@@ -1,3 +1,4 @@
+import { verifiedCustomer, ReturnInputError } from "../lib/return-security.js";
 import mysql from "mysql2/promise";
 
 export default async function handler(req, res) {
@@ -5,10 +6,11 @@ export default async function handler(req, res) {
     return res.status(405).json({ success: false });
   }
 
+  res.setHeader("Cache-Control", "no-store");
   let conn;
 
   try {
-    const { customer_name } = req.body;
+
 
     conn = await mysql.createConnection({
       host: process.env.MYSQLHOST,
@@ -18,6 +20,7 @@ export default async function handler(req, res) {
       database: process.env.MYSQLDATABASE
     });
 
+    const customer_name = await verifiedCustomer(conn, req);
     const [orders] = await conn.execute(
       `
       SELECT
@@ -45,9 +48,10 @@ export default async function handler(req, res) {
     });
 
   } catch (err) {
+    if (err instanceof ReturnInputError) return res.status(401).json({success:false,error:err.message});
     return res.status(500).json({
       success: false,
-      error: err.message
+      error: "訂單讀取失敗，請稍後再試"
     });
   } finally {
     if (conn) await conn.end();

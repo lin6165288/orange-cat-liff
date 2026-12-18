@@ -4763,12 +4763,8 @@
     async function requestMemberData(attempt = 1) {
       const res = await fetch("/api/get-member", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({
-          line_user_id: lineUserId
-        })
+        headers: returnAuthHeaders(),
+        body: JSON.stringify({})
       });
 
       const raw = await res.text();
@@ -4793,7 +4789,7 @@
           result?.error ||
           `MEMBER_API_HTTP_${res.status}`;
 
-        throw new Error(detail);
+        throw Object.assign(new Error(detail), {status:res.status});
       }
 
       return result;
@@ -4806,6 +4802,7 @@
         try {
           result = await requestMemberData(1);
         } catch (firstError) {
+          if ([401,409].includes(firstError.status)) throw firstError;
           console.warn(
             "get-member first attempt failed:",
             firstError
@@ -4837,14 +4834,14 @@
         heroName.textContent =
           lineName || "歡迎來到橘貓代購";
 
-        heroHelper.textContent =
-          "會員資料暫時無法讀取，請稍後重新整理";
+        heroHelper.textContent = [401,409].includes(err.status)
+          ? err.message : "會員資料暫時無法讀取，請稍後重新整理";
 
         document.getElementById("homeStatProgress").textContent = "—";
         document.getElementById("homeStatArrived").textContent = "—";
         document.getElementById("homeStatReturnable").textContent = "—";
 
-        showToast("會員資料暫時無法讀取");
+        showToast(heroHelper.textContent);
         return false;
       }
     }
@@ -4933,26 +4930,20 @@
       try {
         const response = await fetch("/api/bind-line", {
           method: "POST",
-          headers: {
-            "Content-Type": "application/json"
-          },
-          body: JSON.stringify({
-            customer_name: customerName,
-            line_user_id: lineUserId,
-            line_name: lineName
-          })
+          headers: returnAuthHeaders(),
+          body: JSON.stringify({customer_name: customerName})
         });
 
         const result = await response.json();
 
-        if (result.success && result.affectedRows === 1) {
+        if (result.success && (result.affectedRows === 1 || result.already_bound)) {
           bindStatus.textContent = "✅ 綁定成功，正在載入會員資料...";
           if (await checkMember()) {
             startupNavigationReady = true;
             await applyStartupPage();
           }
         } else {
-          bindStatus.textContent = "❌ 綁定失敗，請確認姓名是否正確。";
+          bindStatus.textContent = "❌ " + (result.error || "綁定失敗，請確認姓名是否正確。");
         }
       } catch (err) {
         console.error("bind-line error:", err);
@@ -5040,12 +5031,8 @@
       try {
         const res = await fetch("/api/get-orders", {
           method: "POST",
-          headers: {
-            "Content-Type": "application/json"
-          },
-          body: JSON.stringify({
-            customer_name: currentCustomerName
-          })
+          headers: returnAuthHeaders(),
+          body: JSON.stringify({})
         });
 
         const result = await res.json();
@@ -5384,12 +5371,8 @@
       try {
         const res = await fetch("/api/get-forwarding-registers", {
           method: "POST",
-          headers: {
-            "Content-Type": "application/json"
-          },
-          body: JSON.stringify({
-            customer_name: currentCustomerName
-          })
+          headers: returnAuthHeaders(),
+          body: JSON.stringify({})
         });
 
         const result = await res.json();
@@ -5475,11 +5458,8 @@
       try {
         const res = await fetch("/api/submit-forwarding-register", {
           method: "POST",
-          headers: {
-            "Content-Type": "application/json"
-          },
+          headers: returnAuthHeaders(),
           body: JSON.stringify({
-            customer_name: currentCustomerName,
             tracking_number: trackingNumber,
             item_name: itemName,
             quantity,
@@ -6246,7 +6226,7 @@
             description,
             customer_name: currentCustomerName || "",
             line_user_id: lineUserId || "",
-            frontend_version: "v4.17",
+            frontend_version: "v4.37",
             page_path: window.location.pathname
           })
         });

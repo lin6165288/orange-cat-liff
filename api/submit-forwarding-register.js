@@ -1,3 +1,4 @@
+import { verifiedCustomer, ReturnInputError } from "../lib/return-security.js";
 import mysql from "mysql2/promise";
 import nodemailer from "nodemailer";
 
@@ -142,8 +143,7 @@ export default async function handler(req, res) {
     });
   }
 
-  const customerName =
-    String(req.body?.customer_name || "").trim();
+  res.setHeader("Cache-Control","no-store");
 
   const trackingNumber =
     String(req.body?.tracking_number || "").trim();
@@ -154,13 +154,6 @@ export default async function handler(req, res) {
   const quantity = Number(req.body?.quantity || 0);
   const unitPrice = Number(req.body?.unit_price_rmb || 0);
   const remarks = String(req.body?.remarks || "").trim();
-
-  if (!customerName) {
-    return res.status(400).json({
-      success: false,
-      error: "缺少會員姓名"
-    });
-  }
 
   if (!trackingNumber || trackingNumber.length > 255) {
     return res.status(400).json({
@@ -209,7 +202,7 @@ export default async function handler(req, res) {
 
   try {
     conn = await mysql.createConnection(dbConfig());
-    await conn.beginTransaction();
+    const customerName = await verifiedCustomer(conn, req);
 
     await conn.execute(`
       CREATE TABLE IF NOT EXISTS customer_forwarding_registers (
@@ -227,6 +220,7 @@ export default async function handler(req, res) {
       ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci
     `);
 
+    await conn.beginTransaction();
     const [orderRows] = await conn.execute(
       `
       SELECT order_id
@@ -325,11 +319,12 @@ export default async function handler(req, res) {
       } catch {}
     }
 
-    console.error("submit-forwarding-register error:", err);
+    if (err instanceof ReturnInputError) return res.status(401).json({success:false,error:err.message});
+    console.error("submit-forwarding-register error:", err.code || err.name);
 
     return res.status(400).json({
       success: false,
-      error: err.message
+      error: String(err.message || "").startsWith("這個快遞單號") ? err.message : "集運服務暫時無法使用，請稍後再試"
     });
   } finally {
     if (conn) await conn.end();

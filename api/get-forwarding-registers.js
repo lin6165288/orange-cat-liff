@@ -1,3 +1,4 @@
+import { verifiedCustomer, ReturnInputError } from "../lib/return-security.js";
 import mysql from "mysql2/promise";
 
 function dbConfig() {
@@ -18,20 +19,13 @@ export default async function handler(req, res) {
     });
   }
 
-  const customerName =
-    String(req.body?.customer_name || "").trim();
-
-  if (!customerName) {
-    return res.status(400).json({
-      success: false,
-      error: "缺少會員姓名"
-    });
-  }
+  res.setHeader("Cache-Control","no-store");
 
   let conn;
 
   try {
     conn = await mysql.createConnection(dbConfig());
+    const customerName = await verifiedCustomer(conn, req);
 
     const [rows] = await conn.execute(
       `
@@ -59,11 +53,12 @@ export default async function handler(req, res) {
     });
 
   } catch (err) {
-    console.error("get-forwarding-registers error:", err);
+    if (err instanceof ReturnInputError) return res.status(401).json({success:false,error:err.message});
+    console.error("get-forwarding-registers error:", err.code || err.name);
 
     return res.status(500).json({
       success: false,
-      error: err.message
+      error: "集運服務暫時無法使用，請稍後再試"
     });
   } finally {
     if (conn) await conn.end();
