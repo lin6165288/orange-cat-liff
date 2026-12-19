@@ -3506,6 +3506,14 @@
           <div class="empty-desc">請稍候。</div>
         </div>
 
+        <section id="returnLineDelay" class="return-flow-card hidden" aria-labelledby="returnLineDelayTitle">
+          <h3 id="returnLineDelayTitle" class="return-step-title">延後運回</h3>
+          <p id="returnLineDelayStatus" class="return-static-info" role="status"></p>
+          <button type="button" id="returnLineDelayConfirm" class="primary-btn hidden">確認延後運回</button>
+          <button type="button" id="returnLineDelayContinue" class="primary-btn hidden">前往運回申請</button>
+        </section>
+        <div id="returnLineNoticeStatus" class="return-static-info hidden" role="status"></div>
+
         <div id="returnRequestContent" class="hidden">
           <div class="return-flow-card">
             <div class="return-step-title">
@@ -3948,8 +3956,8 @@
     let currentPage = "home";
 
     // 先讀取目標，但必須等 LIFF 與會員狀態準備好後才開啟。
-    const requestedStartupPage = readStartupPage();
-    let pendingStartupPage = requestedStartupPage;
+    let startupRoute = readStartupRoute();
+    let pendingStartupPage = startupRoute.page;
     let startupNavigationReady = false;
 
     function finishStartupLoading() {
@@ -3958,32 +3966,36 @@
       document.getElementById("startupLoading").hidden = true;
     }
 
-    function readStartupPage() {
-      const params = new URLSearchParams(window.location.search);
-      let page = params.get("page");
-
-      // LIFF 首次轉址時，附加的 query 可能尚在 liff.state 裡。
-      // 只讀取資料，不在 liff.init() 完成前修改 SDK 的網址。
-      if (page === null) {
+    function readStartupRoute() {
+      let params = new URLSearchParams(window.location.search);
+      if (!params.has("page")) {
         const state = params.get("liff.state") || "";
         const queryStart = state.indexOf("?");
         if (queryStart !== -1) {
-          page = new URLSearchParams(
-            state.slice(queryStart + 1).split("#")[0]
-          ).get("page");
+          params = new URLSearchParams(state.slice(queryStart + 1).split("#")[0]);
         }
       }
 
-      return page === "orders" || page === "forward-register"
-        ? page
-        : "home";
+      const page = params.get("page");
+      if (page === "orders" || page === "forward-register") return {page};
+      if (page === "return-request") {
+        const notice = params.get("notice") || "";
+        const choice = params.get("choice");
+        const validId = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(notice);
+        if (validId && ["home_delivery", "shop_delivery", "delay"].includes(choice)) {
+          return {page, notice, choice};
+        }
+        return {page};
+      }
+      return {page: "home"};
     }
 
     function getStartupLoginRedirectUri() {
-      // 只攜帶白名單內的 page，避免將 LIFF/OAuth 暫存參數帶回登入。
       const url = new URL(window.location.pathname, window.location.origin);
-      if (requestedStartupPage !== "home") {
-        url.searchParams.set("page", requestedStartupPage);
+      if (startupRoute.page !== "home") url.searchParams.set("page", startupRoute.page);
+      if (startupRoute.notice) {
+        url.searchParams.set("notice", startupRoute.notice);
+        url.searchParams.set("choice", startupRoute.choice);
       }
       return url.href;
     }
@@ -4000,6 +4012,14 @@
         if (!requireBinding("集運登記")) return;
         pendingStartupPage = null;
         await openForwarding("register");
+      } else if (page === "return-request") {
+        if (!requireBinding("運回申請")) return;
+        pendingStartupPage = null;
+        if (startupRoute.choice === "delay") {
+          await openLineDelay(startupRoute.notice);
+        } else {
+          await openReturnRequest(startupRoute);
+        }
       } else {
         pendingStartupPage = null;
         showPage("home");
@@ -4724,6 +4744,12 @@
           // 初始化完成後明確登入，讓回跳網址保留目標 page。
           withLoginOnExternalBrowser: false
         });
+
+        const resolvedRoute = readStartupRoute();
+        if (resolvedRoute.page !== "home") {
+          startupRoute = resolvedRoute;
+          pendingStartupPage = startupRoute.page;
+        }
 
         if (!liff.isLoggedIn()) {
           liff.login({ redirectUri: getStartupLoginRedirectUri() });
@@ -5939,7 +5965,7 @@
     document.getElementById("returnRefresh").addEventListener("click", refreshVisibleReturns);
     document.addEventListener("visibilitychange", refreshVisibleReturns);
     window.addEventListener("pageshow", e => { if (e.persisted) refreshVisibleReturns(); });
-    async function loadReturnOptions(keepForm = false) {
+    async function loadReturnOptions(keepForm = false, noticeIds = []) {
       const seq = ++returnLoadGeneration, customer = currentCustomerName;
       const refreshButton = document.getElementById("returnRefresh");
       refreshButton.disabled = refreshingReturns = true;
@@ -5970,7 +5996,7 @@
           throw new Error(result.error || "運回資料讀取失敗");
         }
 
-        const keepIds = new Set(keepForm ? selectedReturnOrders().map(o => String(o.order_id)) : []);
+        const keepIds = new Set((keepForm ? selectedReturnOrders().map(o => o.order_id) : noticeIds).map(String));
         // 此次試算以運回 API 最新取得的設定為準。
         const shippingRates = normalizeShippingRates(result.shipping_rates || publicShippingRates);
         updatePublicShippingRates(shippingRates);
@@ -5997,7 +6023,7 @@
         document.querySelectorAll('#returnOrdersList input[type="checkbox"]').forEach(box => {
           box.checked = keepIds.has(box.value);
         });
-        if (keepForm && keepIds.size > selectedReturnOrders().length) showToast("部分包裹狀態已變更，請重新確認勾選及費用");
+        if (keepIds.size > selectedReturnOrders().length) showToast("部分包裹狀態已變更，請重新確認勾選及費用");
         renderPendingReturnRequests();
 
         loading.classList.add("hidden");
@@ -6020,13 +6046,115 @@
       }
     }
 
-    async function openReturnRequest() {
+    function showReturnSubpage() {
       showPage("member");
       closeMemberSubpages(false);
       memberMainView.style.display = "none";
       returnRequestSubpage.classList.add("active");
+      document.getElementById("returnLineDelay").classList.add("hidden");
+      document.getElementById("returnLineNoticeStatus").classList.add("hidden");
       scrollTop();
-      await loadReturnOptions();
+    }
+
+    async function readLineNotice(action, notice, orderIds) {
+      const response = await fetch("/api/get-return-options", {
+        method: "POST", cache: "no-store", headers: returnAuthHeaders(),
+        body: JSON.stringify({action, notice, order_ids: orderIds})
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) throw new Error(result.error || "無法讀取通知。");
+      return result;
+    }
+
+    async function openReturnRequest({notice, choice} = {}) {
+      showReturnSubpage();
+      const generation = ++returnLoadGeneration;
+      const delivery = document.getElementById("returnDeliveryMethod");
+      if (choice === "home_delivery" || choice === "shop_delivery") delivery.value = choice;
+      const banner = document.getElementById("returnLineNoticeStatus");
+      let ids = [];
+      if (notice) {
+        const loading = document.getElementById("returnRequestLoading");
+        loading.classList.remove("hidden");
+        document.getElementById("returnRequestContent").classList.add("hidden");
+        banner.textContent = "正在核對通知內的包裹…";
+        banner.classList.remove("hidden");
+        try {
+          const result = await readLineNotice("preview_notice", notice);
+          ids = result.order_ids;
+          banner.textContent = ids.length
+            ? "已勾選通知中仍可申請的包裹，送出前可調整勾選。"
+            : "這則通知內的包裹目前已無法申請。下方仍可查看其他包裹。";
+        } catch (error) {
+          banner.textContent = error.message || "無法開啟通知，請在下方確認可運回的包裹。";
+        }
+      }
+      if (generation !== returnLoadGeneration ||
+          !returnRequestSubpage.classList.contains("active")) return;
+      await loadReturnOptions(false, ids);
+    }
+
+    async function openLineDelay(notice) {
+      showReturnSubpage();
+      const generation = ++returnLoadGeneration;
+      refreshingReturns = false;
+      document.getElementById("returnRequestLoading").classList.add("hidden");
+      document.getElementById("returnRequestContent").classList.add("hidden");
+      const panel = document.getElementById("returnLineDelay");
+      const status = document.getElementById("returnLineDelayStatus");
+      const confirm = document.getElementById("returnLineDelayConfirm");
+      const continueButton = document.getElementById("returnLineDelayContinue");
+      panel.classList.remove("hidden");
+      confirm.classList.add("hidden");
+      continueButton.classList.add("hidden");
+      confirm.disabled = false;
+      confirm.onclick = null;
+      const isCurrent = () => generation === returnLoadGeneration &&
+        returnRequestSubpage.classList.contains("active");
+      continueButton.onclick = () => openReturnRequest({notice});
+      status.textContent = "正在核對這批包裹…";
+      try {
+        const result = await readLineNotice("preview_notice", notice);
+        if (!isCurrent()) return;
+        if (result.delayed) {
+          status.textContent = "這批包裹已登記延後。準備好時可再申請運回。";
+          continueButton.classList.remove("hidden");
+          return;
+        }
+        if (!result.count) {
+          status.textContent = "這則通知內的包裹目前已無法延後。";
+          continueButton.classList.remove("hidden");
+          return;
+        }
+        status.textContent = `這批可延後 ${result.count} 件／${result.weight.toFixed(2)} kg。準備好時可再申請運回。`;
+        confirm.classList.remove("hidden");
+        continueButton.classList.remove("hidden");
+        confirm.onclick = async () => {
+          confirm.disabled = true;
+          continueButton.disabled = true;
+          try {
+            await readLineNotice("delay_notice", notice, result.order_ids);
+            if (!isCurrent()) return;
+            status.textContent = "已登記延後運回。準備好時可再申請運回。";
+            confirm.classList.add("hidden");
+          } catch (error) {
+            if (!isCurrent()) return;
+            status.textContent = error.message || "無法登記延後，請稍後再試。";
+            confirm.textContent = "重新確認包裹";
+            confirm.onclick = () => openLineDelay(notice);
+          } finally {
+            if (isCurrent()) {
+              confirm.disabled = false;
+              continueButton.disabled = false;
+            }
+          }
+        };
+        confirm.textContent = "確認延後運回";
+      } catch (error) {
+        if (!isCurrent()) return;
+        status.textContent = error.message || "無法讀取這則通知。";
+        continueButton.classList.remove("hidden");
+      }
     }
 
     async function submitReturnRequest() {
