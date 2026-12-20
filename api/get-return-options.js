@@ -1,5 +1,6 @@
 import mysql from "mysql2/promise";
 import { verifiedCustomer, ReturnInputError } from "../lib/return-security.js";
+import { handleLineArrival } from "../lib/line-arrival.js";
 import { searchStores } from "../lib/store-directory.js";
 
 function dbConfig() {
@@ -50,7 +51,7 @@ export default async function handler(req, res) {
   }
 
   res.setHeader("Cache-Control", "no-store");
-  res.setHeader("X-Return-Version", "4.36");
+  res.setHeader("X-Return-Version", "member-delay-v1");
   // Reuse this existing Vercel function for search (keeps the function count unchanged).
   if (req.body?.action === "search_stores") {
     try {
@@ -65,6 +66,10 @@ export default async function handler(req, res) {
   try {
     conn = await mysql.createConnection(dbConfig());
     stage = "AUTH";
+    if (["preview_notice", "delay_notice", "preview_member_delay", "confirm_member_delay"].includes(req.body?.action)) {
+      stage = "LINE-NOTICE";
+      return await handleLineArrival(conn, req, res);
+    }
     const customerName = await verifiedCustomer(conn, req);
 
     // Use the same eligibility query as v4.34 and the submission endpoint.

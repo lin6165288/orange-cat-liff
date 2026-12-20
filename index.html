@@ -3579,11 +3579,9 @@
           <h3 id="returnLineDelayTitle" class="return-step-title">延後運回</h3>
           <p id="returnLineDelayStatus" class="return-static-info" role="status"></p>
           <p id="returnLineDelayOrders" class="return-delay-orders hidden"></p>
-          <button type="button" id="returnLineDelayCurrent" class="inline-btn hidden">查看目前可延後的包裹</button>
           <button type="button" id="returnLineDelayConfirm" class="primary-btn hidden">確認延後運回</button>
           <button type="button" id="returnLineDelayContinue" class="primary-btn hidden">前往運回申請</button>
         </section>
-        <div id="returnLineNoticeStatus" class="return-static-info hidden" role="status"></div>
 
         <div id="returnRequestContent" class="hidden">
           <div class="return-flow-card">
@@ -4067,11 +4065,9 @@
       const page = params.get("page");
       if (["orders", "forward-register", "member"].includes(page)) return {page};
       if (page === "return-request") {
-        const notice = params.get("notice") || "";
         const choice = params.get("choice");
-        const validId = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(notice);
-        if (validId && ["apply", "home_delivery", "shop_delivery", "delay"].includes(choice)) {
-          return {page, notice, choice};
+        if (["apply", "home_delivery", "shop_delivery", "delay"].includes(choice)) {
+          return {page, choice};
         }
         return {page};
       }
@@ -4080,10 +4076,7 @@
 
     function withStartupRoute(url) {
       if (startupRoute.page !== "home") url.searchParams.set("page", startupRoute.page);
-      if (startupRoute.notice) {
-        url.searchParams.set("notice", startupRoute.notice);
-        url.searchParams.set("choice", startupRoute.choice);
-      }
+      if (startupRoute.choice) url.searchParams.set("choice", startupRoute.choice);
       return url.href;
     }
 
@@ -4108,10 +4101,11 @@
         pendingStartupPage = null;
         await openForwarding("register");
       } else if (page === "return-request") {
-        if (!requireBinding("運回申請")) return;
+        const wantsDelay = startupRoute.choice === "delay";
+        if (!requireBinding(wantsDelay ? "延後運回" : "運回申請")) return;
         pendingStartupPage = null;
-        if (startupRoute.choice === "delay") {
-          await openLineDelay(startupRoute.notice);
+        if (wantsDelay) {
+          await openLineDelay();
         } else {
           await openReturnRequest(startupRoute);
         }
@@ -6181,7 +6175,7 @@
     }
     document.addEventListener("visibilitychange", refreshVisibleReturns);
     window.addEventListener("pageshow", e => { if (e.persisted) refreshVisibleReturns(); });
-    async function loadReturnOptions(keepForm = false, noticeIds = []) {
+    async function loadReturnOptions(keepForm = false, selectAvailable = false) {
       const seq = ++returnLoadGeneration, customer = currentCustomerName;
       refreshingReturns = true;
       const loading = document.getElementById("returnRequestLoading");
@@ -6210,7 +6204,9 @@
           throw new Error(result.error || "運回資料讀取失敗");
         }
 
-        const keepIds = new Set((keepForm ? selectedReturnOrders().map(o => o.order_id) : noticeIds).map(String));
+        const availableOrders = Array.isArray(result.orders) ? result.orders : [];
+        const ordersToSelect = keepForm ? selectedReturnOrders() : selectAvailable ? availableOrders : [];
+        const keepIds = new Set(ordersToSelect.map(order => String(order.order_id)));
         // 此次試算以運回 API 最新取得的設定為準。
         const shippingRates = normalizeShippingRates(result.shipping_rates || publicShippingRates);
         updatePublicShippingRates(shippingRates);
@@ -6218,7 +6214,7 @@
           shipping_rates: shippingRates,
           min_return_date: String(result.min_return_date || ""),
           batches: Array.isArray(result.batches) ? result.batches : [],
-          orders: Array.isArray(result.orders) ? result.orders : [],
+          orders: availableOrders,
           requested_orders: Array.isArray(result.requested_orders) ? result.requested_orders : [],
           pending_requests: Array.isArray(result.pending_requests)
             ? result.pending_requests
@@ -6266,60 +6262,37 @@
       memberMainView.style.display = "none";
       returnRequestSubpage.classList.add("active");
       document.getElementById("returnLineDelay").classList.add("hidden");
-      document.getElementById("returnLineNoticeStatus").classList.add("hidden");
       scrollTop();
     }
 
-    async function readLineNotice(action, notice, orderIds, scope = "notice") {
+    async function readMemberDelay(action, orderIds) {
       const response = await fetch("/api/get-return-options", {
         method: "POST", cache: "no-store", headers: returnAuthHeaders(),
-        body: JSON.stringify({action, notice, order_ids: orderIds, scope})
+        body: JSON.stringify({action, order_ids: orderIds})
       });
       const result = await response.json();
-      if (!response.ok || result?.success !== true ||
-          (scope === "current" && result.scope !== scope)) throw new Error("LINE notice request failed");
-      if (action === "preview_notice") {
-        const {order_ids, count, weight, delayed} = result;
+      if (!response.ok || result?.success !== true || result.scope !== "member") {
+        throw new Error("Member delay request failed");
+      }
+      if (action === "preview_member_delay") {
+        const {order_ids, count, weight} = result;
         if (!Array.isArray(order_ids) || !order_ids.every(id => Number.isSafeInteger(id) && id > 0) ||
             !Number.isSafeInteger(count) || count < 0 || count > order_ids.length ||
-            !Number.isFinite(weight) || weight < 0 || typeof delayed !== "boolean") {
-          throw new Error("Invalid LINE notice preview");
-        }
-      } else if (action === "delay_notice" && result.delayed !== true) {
-        throw new Error("LINE notice delay not confirmed");
+            !Number.isFinite(weight) || weight < 0) throw new Error("Invalid member delay list");
+      } else if (result.delayed !== true) {
+        throw new Error("Member delay not confirmed");
       }
       return result;
     }
 
-    async function openReturnRequest({notice, choice} = {}) {
+    async function openReturnRequest({choice} = {}) {
       showReturnSubpage();
-      const generation = ++returnLoadGeneration;
       const delivery = document.getElementById("returnDeliveryMethod");
       if (choice === "home_delivery" || choice === "shop_delivery") delivery.value = choice;
-      const banner = document.getElementById("returnLineNoticeStatus");
-      let ids = [];
-      if (notice) {
-        const loading = document.getElementById("returnRequestLoading");
-        loading.classList.remove("hidden");
-        document.getElementById("returnRequestContent").classList.add("hidden");
-        banner.textContent = "正在核對通知內的包裹…";
-        banner.classList.remove("hidden");
-        try {
-          const result = await readLineNotice("preview_notice", notice);
-          ids = result.order_ids;
-          banner.textContent = ids.length
-            ? "已預選通知中的可運回包裹。"
-            : "這則通知的包裹目前無法申請。";
-        } catch {
-          banner.textContent = "未能讀取這批包裹，請手動勾選。";
-        }
-      }
-      if (generation !== returnLoadGeneration ||
-          !returnRequestSubpage.classList.contains("active")) return;
-      await loadReturnOptions(false, ids);
+      await loadReturnOptions(false, ["apply", "home_delivery", "shop_delivery"].includes(choice));
     }
 
-    async function openLineDelay(notice, scope = "notice") {
+    async function openLineDelay() {
       showReturnSubpage();
       const generation = ++returnLoadGeneration;
       refreshingReturns = false;
@@ -6328,65 +6301,54 @@
       const panel = document.getElementById("returnLineDelay");
       const status = document.getElementById("returnLineDelayStatus");
       const orderList = document.getElementById("returnLineDelayOrders");
-      const currentButton = document.getElementById("returnLineDelayCurrent");
       const confirm = document.getElementById("returnLineDelayConfirm");
       const continueButton = document.getElementById("returnLineDelayContinue");
       panel.classList.remove("hidden");
-      for (const element of [orderList, currentButton, confirm, continueButton]) {
-        element.classList.add("hidden");
-      }
+      for (const element of [orderList, confirm, continueButton]) element.classList.add("hidden");
       orderList.textContent = "";
       confirm.disabled = false;
       continueButton.disabled = false;
-      currentButton.disabled = false;
       confirm.onclick = null;
       const isCurrent = () => generation === returnLoadGeneration &&
         returnRequestSubpage.classList.contains("active");
-      continueButton.onclick = () => openReturnRequest(scope === "current" ? {} : {notice});
-      currentButton.onclick = () => openLineDelay(notice, "current");
+      continueButton.onclick = () => openReturnRequest();
       status.textContent = "正在核對包裹…";
       try {
-        const result = await readLineNotice("preview_notice", notice, undefined, scope);
+        const result = await readMemberDelay("preview_member_delay");
         if (!isCurrent()) return;
-        if (scope === "notice" && !result.count && !result.delayed) {
-          return openLineDelay(notice, "current");
-        }
         continueButton.classList.remove("hidden");
-        if (scope === "notice") currentButton.classList.remove("hidden");
-        if (result.delayed) {
-          status.textContent = "這批包裹已登記延後。";
-          return;
-        }
         if (!result.count) {
           status.textContent = "目前沒有可延後的包裹。";
           return;
         }
-        status.textContent = `${scope === "current" ? "目前" : "通知內"}可延後 ${result.count} 件／${result.weight.toFixed(2)} kg`;
+        status.textContent = `目前可延後 ${result.count} 件／${result.weight.toFixed(2)} kg`;
         orderList.textContent = result.order_ids.map(id => `#${id}`).join("、");
         orderList.classList.remove("hidden");
         confirm.classList.remove("hidden");
         confirm.textContent = "確認延後運回";
         confirm.onclick = async () => {
-          for (const button of [confirm, continueButton, currentButton]) button.disabled = true;
+          confirm.disabled = true;
+          continueButton.disabled = true;
           try {
-            await readLineNotice("delay_notice", notice, result.order_ids, scope);
+            await readMemberDelay("confirm_member_delay", result.order_ids);
             if (!isCurrent()) return;
-            status.textContent = "已登記延後運回。準備好時可再申請運回。";
+            status.textContent = "已登記延後運回。";
             confirm.classList.add("hidden");
           } catch {
             if (!isCurrent()) return;
             status.textContent = "延後未確認，請重新確認包裹。";
             confirm.textContent = "重新確認包裹";
-            confirm.onclick = () => openLineDelay(notice, scope);
+            confirm.onclick = () => openLineDelay();
           } finally {
             if (isCurrent()) {
-              for (const button of [confirm, continueButton, currentButton]) button.disabled = false;
+              confirm.disabled = false;
+              continueButton.disabled = false;
             }
           }
         };
       } catch {
         if (!isCurrent()) return;
-        status.textContent = scope === "current" ? "暫時無法讀取可延後包裹。" : "這則通知目前無法使用。";
+        status.textContent = "暫時無法讀取可延後包裹。";
         continueButton.classList.remove("hidden");
       }
     }
