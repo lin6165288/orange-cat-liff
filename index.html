@@ -2990,6 +2990,11 @@
       <div id="topStatus" class="top-pill">初始化中</div>
     </header>
 
+    <div id="lineSessionRecovery" class="bind-card hidden" style="margin-bottom:12px">
+      <div id="lineSessionMessage" class="bind-desc" role="status"></div>
+      <button id="lineReconnectButton" type="button" class="inline-btn">重新連線</button>
+    </div>
+
     <!-- ==================== 首頁 ==================== -->
     <section id="page-home" class="page active">
       <div class="hero-card">
@@ -3959,6 +3964,7 @@
     let startupRoute = readStartupRoute();
     let pendingStartupPage = startupRoute.page;
     let startupNavigationReady = false;
+    let liffInitialized = false;
 
     function finishStartupLoading() {
       document.getElementById("appContent").hidden = false;
@@ -3977,12 +3983,12 @@
       }
 
       const page = params.get("page");
-      if (page === "orders" || page === "forward-register") return {page};
+      if (["orders", "forward-register", "member"].includes(page)) return {page};
       if (page === "return-request") {
         const notice = params.get("notice") || "";
         const choice = params.get("choice");
         const validId = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(notice);
-        if (validId && ["home_delivery", "shop_delivery", "delay"].includes(choice)) {
+        if (validId && ["apply", "home_delivery", "shop_delivery", "delay"].includes(choice)) {
           return {page, notice, choice};
         }
         return {page};
@@ -3990,14 +3996,21 @@
       return {page: "home"};
     }
 
-    function getStartupLoginRedirectUri() {
-      const url = new URL(window.location.pathname, window.location.origin);
+    function withStartupRoute(url) {
       if (startupRoute.page !== "home") url.searchParams.set("page", startupRoute.page);
       if (startupRoute.notice) {
         url.searchParams.set("notice", startupRoute.notice);
         url.searchParams.set("choice", startupRoute.choice);
       }
       return url.href;
+    }
+
+    function getStartupLoginRedirectUri() {
+      return withStartupRoute(new URL(window.location.pathname, window.location.origin));
+    }
+
+    function getStartupLiffUrl() {
+      return withStartupRoute(new URL("https://liff.line.me/" + LIFF_ID));
     }
 
     async function applyStartupPage() {
@@ -4022,7 +4035,7 @@
         }
       } else {
         pendingStartupPage = null;
-        showPage("home");
+        showPage(page === "member" ? "member" : "home");
       }
     }
 
@@ -4724,6 +4737,33 @@
       }
     }
 
+    function isLineSessionError(error) {
+      return error?.status === 401 ||
+        /access token (?:has )?expired|expired access token/i.test(error?.message || "");
+    }
+
+    function showLineSessionRecovery(message = "LINE 登入已過期，請重新連線。") {
+      const panel = document.getElementById("lineSessionRecovery");
+      const retry = document.getElementById("lineReconnectButton");
+      const hint = document.getElementById("lineSessionMessage");
+      hint.textContent = message;
+      heroHelper.textContent = message;
+      topStatus.textContent = "請重新連線";
+      panel.classList.remove("hidden");
+      retry.onclick = () => {
+        try {
+          if (liffInitialized && !liff.isInClient()) {
+            if (liff.isLoggedIn()) liff.logout();
+            liff.login({redirectUri: getStartupLoginRedirectUri()});
+            return;
+          }
+        } catch {
+          // 若 SDK 尚未能登入，從正式 LIFF 入口重新開啟。
+        }
+        window.location.replace(getStartupLiffUrl());
+      };
+    }
+
     // ---------- 正式 LIFF 初始化 ----------
     async function main() {
       loadHomeConfig();
@@ -4744,6 +4784,7 @@
           // 初始化完成後明確登入，讓回跳網址保留目標 page。
           withLoginOnExternalBrowser: false
         });
+        liffInitialized = true;
 
         const resolvedRoute = readStartupRoute();
         if (resolvedRoute.page !== "home") {
@@ -4752,6 +4793,10 @@
         }
 
         if (!liff.isLoggedIn()) {
+          if (liff.isInClient()) {
+            showLineSessionRecovery("LINE 連線需要更新，請重新連線。");
+            return;
+          }
           liff.login({ redirectUri: getStartupLoginRedirectUri() });
           redirectingToLogin = true;
           return;
@@ -4771,13 +4816,15 @@
           await applyStartupPage();
         }
       } catch (err) {
-        console.error("LIFF init error:", err);
-
-        topStatus.textContent = "連線異常";
+        console.error("LIFF initialization failed:", err?.code || err?.name);
         heroName.textContent = "歡迎來到橘貓代購";
-        heroHelper.textContent = "LINE 初始化失敗，請重新從官方 LINE 開啟";
-
-        showToast("LIFF 發生錯誤：" + err.message);
+        if (isLineSessionError(err)) {
+          showLineSessionRecovery();
+        } else {
+          topStatus.textContent = "連線異常";
+          heroHelper.textContent = "LINE 連線失敗，請關閉此頁，再從官方 LINE 開啟。";
+          showToast(heroHelper.textContent);
+        }
       } finally {
         // 目標頁面（或原有錯誤提示）準備完成後才顯示內容。
         // 前往 LINE 登入時保留載入畫面，避免回跳前閃現首頁。
@@ -4867,7 +4914,11 @@
         document.getElementById("homeStatArrived").textContent = "—";
         document.getElementById("homeStatReturnable").textContent = "—";
 
-        showToast(heroHelper.textContent);
+        if (isLineSessionError(err)) {
+          showLineSessionRecovery("LINE 登入需要重新確認，請重新連線。");
+        } else {
+          showToast(heroHelper.textContent);
+        }
         return false;
       }
     }
