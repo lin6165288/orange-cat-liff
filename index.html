@@ -2056,6 +2056,7 @@
     .return-recipient-fields.hidden,.return-select-all.hidden{display:none}
 
     .return-field {
+      min-width: 0;
       display: flex;
       flex-direction: column;
       gap: 6px;
@@ -2068,7 +2069,7 @@
     }
 
     .return-field select,
-    .return-field input[type="date"] {
+    .return-date-trigger {
       width: 100%;
       min-width: 0;
       box-sizing: border-box;
@@ -2082,17 +2083,73 @@
     }
 
     .return-field select:focus,
-    .return-field input[type="date"]:focus {
+    .return-date-trigger:focus {
       border-color: var(--accent);
       box-shadow: 0 0 0 3px rgba(242,154,56,.1);
     }
 
-    #returnRefresh {
-      margin-left:auto; padding:6px 10px; border-radius:10px; background:#fff9ef;
-      color:#8b571a; border:1px solid #edcfac; font:inherit; font-size:12px;
-      font-weight:600; white-space:nowrap; cursor:pointer;
+    .return-date-trigger {
+      max-width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font: inherit;
+      text-align: left;
+      cursor: pointer;
     }
-    #returnRefresh:disabled { opacity:.55; cursor:wait }
+    .return-date-trigger.is-empty { color: var(--muted-deep); }
+    .return-date-panel {
+      width: 100%;
+      min-width: 0;
+      padding: 8px;
+      border: 1px solid var(--line);
+      border-radius: 11px;
+      background: #fff;
+    }
+    .return-date-heading {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      margin-bottom: 6px;
+      font-size: 13px;
+    }
+    .return-date-heading button, .return-date-day {
+      min-width: 0;
+      min-height: 38px;
+      padding: 0;
+      border: 0;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--text);
+      font: inherit;
+      cursor: pointer;
+    }
+    .return-date-heading button { width: 38px; font-size: 20px; }
+    .return-date-heading button:disabled, .return-date-day:disabled {
+      color: var(--muted);
+      opacity: .55;
+      cursor: default;
+    }
+    .return-date-grid {
+      display: grid;
+      grid-template-columns: repeat(7, minmax(0, 1fr));
+      text-align: center;
+      font-size: 13px;
+    }
+    .return-date-weekday { padding: 4px 0; color: var(--muted-deep); }
+    .return-date-day[aria-pressed="true"] {
+      background: var(--surface-accent);
+      color: var(--accent-deep);
+      font-weight: 700;
+    }
+    .return-summary-disclaimer {
+      margin: 4px 0 0;
+      color: var(--muted-deep);
+      font-size: 11px;
+      line-height: 1.5;
+    }
     #returnCounts { margin:10px 0 8px; font-size:13px; color:var(--muted); line-height:1.6 }
     #returnRequestedList .return-order-card { cursor:default; padding-left:13px; background:#fafafa }
     #returnRequestedList .return-request-state { font-size:12px; color:#87551f; text-align:right }
@@ -3536,8 +3593,28 @@
               </div>
 
               <div id="returnBatchField" class="return-field">
-                <label id="returnBatchLabel" for="returnHomeDate">運回日期（最早明天）</label>
-                <input id="returnHomeDate" type="date" required>
+                <label id="returnBatchLabel" for="returnDateTrigger">運回日期（最早明天）</label>
+                <input id="returnHomeDate" type="hidden">
+                <button id="returnDateTrigger" class="return-date-trigger is-empty" type="button"
+                        aria-expanded="false" aria-controls="returnDatePanel"
+                        aria-labelledby="returnBatchLabel returnDateValue">
+                  <span id="returnDateValue">請選擇日期</span>
+                  <span aria-hidden="true">⌄</span>
+                </button>
+                <div id="returnDatePanel" class="return-date-panel hidden">
+                  <div class="return-date-heading">
+                    <button id="returnDatePrev" type="button" aria-label="上個月">‹</button>
+                    <strong id="returnDateMonth" aria-live="polite"></strong>
+                    <button id="returnDateNext" type="button" aria-label="下個月">›</button>
+                  </div>
+                  <div class="return-date-grid" aria-hidden="true">
+                    <span class="return-date-weekday">日</span><span class="return-date-weekday">一</span>
+                    <span class="return-date-weekday">二</span><span class="return-date-weekday">三</span>
+                    <span class="return-date-weekday">四</span><span class="return-date-weekday">五</span>
+                    <span class="return-date-weekday">六</span>
+                  </div>
+                  <div id="returnDateDays" class="return-date-grid"></div>
+                </div>
                 <select id="returnShippingBatch" class="hidden" disabled></select>
                 <div id="returnBatchEta" class="return-static-info" aria-live="polite">船班後預計 4～6 天到貨</div>
               </div>
@@ -3550,7 +3627,6 @@
             <div class="return-step-title">
               <span class="return-step-no">2</span>
               選擇要運回的包裹
-              <button type="button" id="returnRefresh">重新整理</button>
             </div>
             <div id="returnCounts" aria-live="polite"></div>
 
@@ -3575,6 +3651,7 @@
               <span class="return-step-no">3</span>
               費用試算
             </div>
+            <p class="return-summary-disclaimer">此試算金額僅供參考</p>
 
             <div class="return-summary">
               <div class="return-summary-row">
@@ -3585,15 +3662,11 @@
                 <span>實際重量</span>
                 <strong id="returnSelectedWeight">0.00 kg</strong>
               </div>
-              <div class="return-summary-row">
-                <span>計費重量</span>
-                <strong id="returnBilledWeight">0 kg</strong>
-              </div>
               <div id="returnHomeMinimumNote" class="return-minimum-note hidden">
                 宅配國際運費兩公斤起算
               </div>
               <div class="return-summary-row">
-                <span>預估國際運費</span>
+                <span>國際運費</span>
                 <strong id="returnEstimatedFee">NT$0</strong>
               </div>
               <div class="return-summary-row">
@@ -5040,9 +5113,14 @@
       .getElementById("returnShippingBatch")
       .addEventListener("change", updateReturnSummary);
 
-    document
-      .getElementById("returnHomeDate")
-      .addEventListener("input", updateReturnSummary);
+    document.getElementById("returnDateTrigger").addEventListener("click", toggleReturnDatePanel);
+    document.getElementById("returnDatePrev").addEventListener("click", () => moveReturnDateMonth(-1));
+    document.getElementById("returnDateNext").addEventListener("click", () => moveReturnDateMonth(1));
+    document.getElementById("returnBatchField").addEventListener("keydown", event => {
+      if (event.key === "Escape" && !document.getElementById("returnDatePanel").classList.contains("hidden")) {
+        closeReturnDatePanel(true);
+      }
+    });
 
     document.getElementById("returnSelectAll").addEventListener("change", e => {
       document.querySelectorAll('#returnOrdersList input[type="checkbox"]').forEach(box => box.checked = e.currentTarget.checked);
@@ -5646,9 +5724,9 @@
     }
 
     function minReturnDate() {
-      // 優先使用伺服器提供的台灣明日日期；舊 API 相容備援。
-      return returnOptions.min_return_date ||
-        new Date(Date.now() + (8 + 24) * 60 * 60 * 1000).toISOString().slice(0, 10);
+      const tomorrow = new Date(Date.now() + (8 + 24) * 60 * 60 * 1000).toISOString().slice(0, 10);
+      const serverMinimum = returnOptions.min_return_date;
+      return parseReturnDate(serverMinimum) && serverMinimum > tomorrow ? serverMinimum : tomorrow;
     }
 
     function parseReturnDate(value) {
@@ -5656,6 +5734,89 @@
       const date = new Date(value + "T00:00:00.000Z");
       return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value
         ? date : null;
+    }
+
+    let returnDateMonth = "";
+
+    function closeReturnDatePanel(restoreFocus = false) {
+      document.getElementById("returnDatePanel").classList.add("hidden");
+      const trigger = document.getElementById("returnDateTrigger");
+      trigger.setAttribute("aria-expanded", "false");
+      if (restoreFocus) trigger.focus();
+    }
+
+    function updateReturnDateValue() {
+      const date = document.getElementById("returnHomeDate");
+      if (date.value && (!parseReturnDate(date.value) || date.value < minReturnDate())) date.value = "";
+      const trigger = document.getElementById("returnDateTrigger");
+      trigger.classList.toggle("is-empty", !date.value);
+      document.getElementById("returnDateValue").textContent = date.value
+        ? date.value.replaceAll("-", "/") : "請選擇日期";
+    }
+
+    function toggleReturnDatePanel() {
+      const panel = document.getElementById("returnDatePanel");
+      if (!panel.classList.contains("hidden")) {
+        closeReturnDatePanel();
+        return;
+      }
+      updateReturnDateValue();
+      const selected = document.getElementById("returnHomeDate").value;
+      returnDateMonth = (selected || minReturnDate()).slice(0, 7);
+      renderReturnDateCalendar();
+      panel.classList.remove("hidden");
+      document.getElementById("returnDateTrigger").setAttribute("aria-expanded", "true");
+      const activeDay = panel.querySelector('[aria-pressed="true"]') || panel.querySelector(".return-date-day:not(:disabled)");
+      activeDay?.focus();
+    }
+
+    function moveReturnDateMonth(direction) {
+      const month = parseReturnDate(returnDateMonth + "-01");
+      month.setUTCMonth(month.getUTCMonth() + direction);
+      const target = month.toISOString().slice(0, 7);
+      if (target < minReturnDate().slice(0, 7)) return;
+      returnDateMonth = target;
+      renderReturnDateCalendar();
+    }
+
+    function renderReturnDateCalendar() {
+      const minimum = minReturnDate();
+      const firstAllowedMonth = minimum.slice(0, 7);
+      if (returnDateMonth < firstAllowedMonth) returnDateMonth = firstAllowedMonth;
+      const first = parseReturnDate(returnDateMonth + "-01");
+      const year = first.getUTCFullYear();
+      const month = first.getUTCMonth();
+      const monthName = `${year} 年 ${month + 1} 月`;
+      const dayCount = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+      const days = document.getElementById("returnDateDays");
+      const selection = document.getElementById("returnHomeDate");
+      document.getElementById("returnDateMonth").textContent = monthName;
+      document.getElementById("returnDatePrev").disabled = returnDateMonth === firstAllowedMonth;
+      days.replaceChildren();
+      for (let i = 0; i < first.getUTCDay(); ++i) {
+        days.append(document.createElement("span"));
+      }
+      for (let day = 1; day <= dayCount; ++day) {
+        const iso = returnDateMonth + "-" + String(day).padStart(2, "0");
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "return-date-day";
+        button.textContent = String(day);
+        button.disabled = iso < minimum;
+        button.setAttribute("aria-label", `${monthName} ${day} 日`);
+        button.setAttribute("aria-pressed", String(iso === selection.value));
+        button.addEventListener("click", () => {
+          if (iso < minReturnDate()) {
+            renderReturnDateCalendar();
+            return;
+          }
+          selection.value = iso;
+          updateReturnDateValue();
+          closeReturnDatePanel(true);
+          updateReturnSummary();
+        });
+        days.append(button);
+      }
     }
 
     function filteredReturnBatches() {
@@ -5689,14 +5850,15 @@
       const label = document.getElementById("returnBatchLabel");
       if (!select || !date || !label) return;
       const home = document.getElementById("returnDeliveryMethod").value === "home_delivery";
-      date.min = minReturnDate();
-      if (date.value && (!parseReturnDate(date.value) || date.value < date.min)) date.value = "";
-      date.classList.toggle("hidden", !home);
-      date.disabled = !home;
-      date.required = home;
+      const trigger = document.getElementById("returnDateTrigger");
+      trigger.classList.toggle("hidden", !home);
+      trigger.disabled = !home;
+      updateReturnDateValue();
+      if (!home) closeReturnDatePanel();
+      else if (!document.getElementById("returnDatePanel").classList.contains("hidden")) renderReturnDateCalendar();
       select.classList.toggle("hidden", home);
       select.required = !home;
-      label.htmlFor = home ? "returnHomeDate" : "returnShippingBatch";
+      label.htmlFor = home ? "returnDateTrigger" : "returnShippingBatch";
       label.textContent = home ? "運回日期（最早明天）" : "運回船班日期";
 
       // 宅配不用船班清單。若後台未設定任何賣貨便船班，宅配仍可申請。
@@ -5871,11 +6033,6 @@
       );
       const deliveryType = document.getElementById("returnDeliveryMethod").value;
       const estimate = calculateShippingEstimate(selected, deliveryType, returnOptions.shipping_rates);
-      const billed = [
-        estimate.purchaseBill ? `代購 ${estimate.purchaseBill} kg` : "",
-        estimate.forwardingBill ? `集運 ${estimate.forwardingBill} kg` : ""
-      ].filter(Boolean).join("・");
-      document.getElementById("returnBilledWeight").textContent = billed || "0 kg";
       const fee = estimate.fee;
       // 台灣運費按每次運回申請計算，而非每件包裹。
       const domesticFee = count > 0
@@ -6013,14 +6170,11 @@
         void loadReturnOptions(true);
       }
     }
-    document.getElementById("returnRefresh").addEventListener("click", refreshVisibleReturns);
     document.addEventListener("visibilitychange", refreshVisibleReturns);
     window.addEventListener("pageshow", e => { if (e.persisted) refreshVisibleReturns(); });
     async function loadReturnOptions(keepForm = false, noticeIds = []) {
       const seq = ++returnLoadGeneration, customer = currentCustomerName;
-      const refreshButton = document.getElementById("returnRefresh");
-      refreshButton.disabled = refreshingReturns = true;
-      refreshButton.textContent = "更新中…";
+      refreshingReturns = true;
       const loading = document.getElementById("returnRequestLoading");
       const content = document.getElementById("returnRequestContent");
       const status = document.getElementById("returnSubmitStatus");
@@ -6066,6 +6220,7 @@
         if (!keepForm) {
           document.getElementById("returnShippingBatch").value = "";
           document.getElementById("returnHomeDate").value = "";
+          closeReturnDatePanel();
         }
         ++returnSummaryGeneration;
         applyAvailability(returnOptions.orders.map(o => o.order_id),returnOptions.requested_orders.map(o => o.order_id));
@@ -6081,7 +6236,7 @@
         content.classList.remove("hidden");
       } catch (err) {
         if (seq !== returnLoadGeneration || customer !== currentCustomerName) return;
-        if (keepForm) { showToast("包裹清單未更新，請重新整理"); return; }
+        if (keepForm) { showToast("包裹清單未更新，請稍後再試。"); return; }
         console.error("get-return-options failed");
         loading.replaceChildren();
         const title=document.createElement("div"),description=document.createElement("div");
@@ -6090,8 +6245,7 @@
         loading.append(title,description);
       } finally {
         if (seq === returnLoadGeneration) {
-          refreshButton.disabled = refreshingReturns = false;
-          refreshButton.textContent = "重新整理";
+          refreshingReturns = false;
           updateReturnSummary();
         }
       }
@@ -6240,7 +6394,7 @@
         }
 
         status.textContent =
-          `✅ 申請 #${result.request_id} 已送出，預估國際運費 NT$${Math.round(
+          `✅ 申請 #${result.request_id} 已送出，國際運費 NT$${Math.round(
             Number(result.estimated_fee || 0)
           ).toLocaleString("zh-TW")}。`;
 
